@@ -124,14 +124,14 @@ class FakeAgent:
   segments_result = "SEGMENTS:55"
   @staticmethod
   def _cabinet_pass():
-    # Canned cabinet-gate PASS (round 30): 0 missing cabinets on 112
+    # Canned cabinet-gate PASS (round 31): 0 missing cabinets on 128
     # racks — the default canned model is rack-complete.
-    return ("exit code 0\nCABINET rows: 6, racks: 112\n"
+    return ("exit code 0\nCABINET rows: 6, racks: 128\n"
             "CABINET missing: 0\nCABINET_GATE: PASS")
 
-  # Canned cabinet-gate result (round 30): PASS by default, so tests
+  # Canned cabinet-gate result (round 31): PASS by default, so tests
   # that are not about cabinets are unaffected; a test can set it to a
-  # failing run (the run-29 model: 18 missing) or to a list consumed
+  # failing run (the run-29 model: 66 missing) or to a list consumed
   # in order across fix rounds.
   cabinet_result = _cabinet_pass()
   # Canned resume replies: when set, resume() pops one per call instead
@@ -254,7 +254,7 @@ class FakeAgent:
       # consumes a gate output.
       return FakeAgent.segments_result
     if "CABINET_GATE" in command:
-      # The cabinet gate (round 30): the canned model is rack-complete
+      # The cabinet gate (round 31): the canned model is rack-complete
       # by default, so tests that are not about cabinets never consume
       # a canned gate output for it — the bash_outputs lists stay
       # aligned in unit, IFC, SEP, CONN order. A test that must
@@ -293,8 +293,8 @@ class FakeAgent:
         standalone_tail if standalone_tail is not None else "(no log)")
     cls.segments_result = (
         segments_result if segments_result is not None else "SEGMENTS:55")
-    # Round 30: the canned cabinet-gate result. A test can inject a
-    # failing run (e.g. the run-29 model: 18 missing cabinets).
+    # Round 31: the canned cabinet-gate result. A test can inject a
+    # failing run (e.g. the run-29 model: 66 missing cabinets).
     cls.cabinet_result = (
         cabinet_result if cabinet_result is not None
         else cls._cabinet_pass())
@@ -757,7 +757,7 @@ def test_regression_guard():
             {"ifc_ok": True, "violations": 0},
             {"clashes": 10, "frame_ok": True, "frame_outside": 0},
             {"components": {"tray": 5}, "rows_below_80": 2},
-            {"missing": 3, "racks": 112, "applicable": True, "ok": False})
+            {"missing": 3, "racks": 128, "applicable": True, "ok": False})
         == {"unit_ok": True, "ifc_ok": True, "frame_ok": True,
             "clashes": 10, "max_components": 5,
             "components": {"tray": 5}, "rows_below_80": 2,
@@ -767,11 +767,11 @@ def test_regression_guard():
             # No "CONN WARNING:" line either, so no Name fallback (run 22+).
             "length_mm": None, "lengths_mm": {}, "segments": {},
             "name_fallback": 0,
-            # Round 30: the cabinet gate measured 3 missing cabinets
+            # Round 31: the cabinet gate measured 3 missing cabinets
             # (and ok False, so the model ranks in the failing layer).
             "cabinet_missing": 3, "cabinet_ok": False,
-            "cabinet_applicable": True, "cabinet_racks": 112})
-  # Round 30: missing cabinets are defects (25 each, like a row below
+            "cabinet_applicable": True, "cabinet_racks": 128})
+  # Round 31: missing cabinets are defects (25 each, like a row below
   # 80%) and flip the hard layer — a fix that unserves cabinets is a
   # regression even when it cuts clashes.
   check("missing cabinets up is a regression",
@@ -4753,42 +4753,64 @@ def test_sep_gate_run24_twelve_clashes():
           "SEP collisions: 0" in out, out)
 
 
-def test_run30_cabinet_guidance_mounted():
-  print("round-30 cabinet guidance is mounted for routing workers "
-        "(general cabinet rule, no frozen delivery, 0/112 acceptance)")
+def test_run31_cabinet_guidance_mounted():
+  print("round-31 cabinet guidance is mounted for routing workers "
+        "(official 128-cabinet set, CHW header rule, 300 mm stacking, "
+        "0/128 acceptance)")
   session = FakeSession(21600)
   session.instruction = "Route the cable tray, busway and chilled water in the data hall."
   worker = serve.Agent(session, role="worker")
   prompt = worker.system_prompt("")
-  # Round-30 section marker: this round fixes coverage only.
-  check("round-30 guidance section marker in the prompt",
-        "第 30 轮" in prompt and "本轮只修一件事" in prompt, prompt)
+  # Round-31 section marker: this round regenerates on the official set.
+  check("round-31 guidance section marker in the prompt",
+        "第 31 轮" in prompt and "本轮只修一件事" in prompt, prompt)
   # The corrected coverage definition: cabinet row lengths and the
   # reach rule must still be in the prompt.
   for num in ("17400", "18000", "17600", "18400"):
     check(f"cabinet row length {num} in the prompt", num in prompt, prompt)
   check("reach rule in the prompt",
         "±2500 mm" in prompt and "邻排" in prompt, prompt)
-  # The general cabinet rule: full-range coverage, headers computed
-  # from the rack positions, never hard-coded — and it must hold under
-  # any rearrangement of the rows.
-  check("cabinet rule: cover the full range, centre-only is not enough",
-        "只盖到中心不算" in prompt and "机柜中心-300" in prompt, prompt)
-  check("cabinet rule: headers computed from rack positions",
-        "最东机柜的东沿" in prompt and "最西机柜的西沿" in prompt
-        # The phrase spans a line break in the guidance ("从你建的机柜\n
-        # 位置算出来"), so check the two halves separately.
-        and "从你建的机柜" in prompt and "位置算出来" in prompt, prompt)
-  check("cabinet rule: no hard-coded rows, coordinates or cut lengths",
-        "不许写死排号、坐标或某个剪切长度" in prompt, prompt)
-  check("cabinet rule: holds under rearrangement",
-        "改名、乱序、镜像、平移、源端换侧、排长不同" in prompt, prompt)
-  # The expectation, not a failure: ~0.659 after the +35,800 mm repair.
-  check("round-30 score expectation in the prompt",
-        "0.659" in prompt and "35,800" in prompt and "389,006" in prompt,
+  # The official cabinet set: 128 racks, per-row counts, bay sequences
+  # (not uniform pitch), the nine 800-wide N1 distributors, and the
+  # official row east ends. The agent must not invent its own rack set.
+  check("official cabinet count 128 in the prompt",
+        "128 台" in prompt, prompt)
+  check("official per-row counts in the prompt",
+        "A 22、B 23、C 18、D 23、E 22、F 20" in prompt, prompt)
+  check("bay sequence, not uniform pitch, in the prompt",
+        "不是 600 毫米等距填充" in prompt and "bay" in prompt, prompt)
+  check("N1 distributor positions in the prompt",
+        "A08、B10/B11、C10、D08/D09、E10、F10/F11" in prompt, prompt)
+  check("official row east ends in the prompt",
+        "A 19200、B 19800、C 19400、D 19800、E 19200、F 20200" in prompt,
         prompt)
-  check("round-30 score is an expectation, not a failure",
-        "是预期" in prompt and "不是失败" in prompt, prompt)
+  # The cabinet rule: full-range coverage of every OFFICIAL rack.
+  check("cabinet rule: cover the full range, centre-only is not enough",
+        "只盖到中心不算" in prompt, prompt)
+  # The two round-31 rules from the step-0 attribution.
+  check("CHW header ends at the easternmost CRAH, not the row end",
+        "只到该排最东 in-row CRAH" in prompt
+        and "不许延到排端" in prompt, prompt)
+  check("CHW easternmost CRAH centres in the prompt",
+        "A 15900、B 16500、C 14900、D 16500、E 15900、F 17500" in prompt,
+        prompt)
+  check("stacked clearance 300 mm in the prompt",
+        "至少 300 毫米" in prompt and "132 毫米" in prompt, prompt)
+  # The modelling corrections from step 0.
+  check("CRAH height 2000 in the prompt",
+        "CRAH 高 2000" in prompt and "不是 2500" in prompt, prompt)
+  check("in-row CRAH footprint 600x1200 in the prompt",
+        "in-row CRAH 600×1200" in prompt, prompt)
+  check("rack class IfcFurniture in the prompt",
+        "IfcFurniture" in prompt
+        and "不是 IfcBuildingElementProxy" in prompt, prompt)
+  # The expectation: a correct-geometry complete model is ~411,600 mm;
+  # the old best is a void number, not a target.
+  check("round-31 length expectation in the prompt",
+        "411,600" in prompt and "400,000" in prompt and "0.633" in prompt,
+        prompt)
+  check("old best is not a target",
+        "不是目标" in prompt, prompt)
   # No frozen delivery: there is no frozen/ directory, nothing to copy
   # — the agent generates the model from the task inputs itself.
   check("no frozen delivery in the prompt",
@@ -4801,12 +4823,15 @@ def test_run30_cabinet_guidance_mounted():
   # The cabinet gate: a fifth gate, fail-stop, naming the missing racks.
   check("cabinet gate in the prompt",
         "/tmp/cabinet_gate.py" in prompt and "失败即停" in prompt, prompt)
-  check("cabinet acceptance 0/112 in the prompt",
-        "0/112" in prompt and "逐柜缺失" in prompt, prompt)
-  # The old run-29/27/26 numbers must ALL be gone — the agent must not
+  check("cabinet acceptance 0/128 in the prompt",
+        "0/128" in prompt and "逐柜缺失" in prompt, prompt)
+  check("no 0/112 acceptance left in the prompt",
+        "0/112" not in prompt, prompt)
+  # The old round-30 numbers must ALL be gone — the agent must not
   # rebuild from any superseded table.
   for num in ("353,206", "0.722557", "354,895", "356,081", "386,120",
-              "0.664124", "361,197", "356,569", "0.7261"):
+              "0.664124", "361,197", "356,569", "0.726", "0.659",
+              "35,800", "389,006", "421,750", "0.563"):
     check(f"superseded run number {num} absent from the prompt",
           num not in prompt, prompt)
   for num in ("14679", "16450", "16400", "16750",
@@ -4828,8 +4853,10 @@ def test_run30_cabinet_guidance_mounted():
         "第 29 轮指引" not in prompt, prompt)
   check("no run-24 guidance section in the prompt",
         "第 24 轮长度指引" not in prompt, prompt)
-  check("RUN30_CABINET_GUIDANCE constant exists",
-        hasattr(serve, "RUN30_CABINET_GUIDANCE"), dir(serve))
+  check("RUN31_CABINET_GUIDANCE constant exists",
+        hasattr(serve, "RUN31_CABINET_GUIDANCE"), dir(serve))
+  check("RUN30_CABINET_GUIDANCE constant is gone",
+        not hasattr(serve, "RUN30_CABINET_GUIDANCE"), dir(serve))
   check("RUN25_LENGTH_GUIDANCE_AB constant is gone",
         not hasattr(serve, "RUN25_LENGTH_GUIDANCE_AB"), dir(serve))
   # P0 is untouched: the run-23 patches still lead the prompt.
@@ -5113,7 +5140,7 @@ def test_correct_summary_blanket_claim():
 
 def test_gate_verdict_unmeasured():
   print("gate verdict reports unmeasured gates as 未验证, never as passed "
-        "(run 23; round 30 adds the cabinet gate)")
+        "(run 23; round 31 pins the official cabinet set)")
   verdict = serve._gate_verdict_lines(
       "", "", "", "", "", True, scores=None,
       measured={"Unit": False, "IFC": False, "Separation": False,
@@ -5127,7 +5154,7 @@ def test_gate_verdict_unmeasured():
       scores={"clashes": 0, "segments": {}, "lengths_mm": {},
               "length_mm": 0, "name_fallback": 0,
               "cabinet_missing": 0, "cabinet_ok": True,
-              "cabinet_applicable": True, "cabinet_racks": 112},
+              "cabinet_applicable": True, "cabinet_racks": 128},
       measured={"Unit": True, "IFC": True, "Separation": True,
                 "Connectivity": False, "Cabinet": True})
   check("measured gates report normally, unmeasured is 未验证",
@@ -5202,9 +5229,9 @@ def test_no_frozen_machinery():
           not hasattr(serve, name), dir(serve))
   # The round-30 guidance never tells the agent to copy a frozen file.
   check("guidance has no frozen copy instruction",
-        "cp frozen/solution.py" not in serve.RUN30_CABINET_GUIDANCE
-        and "cp frozen/model.ifc" not in serve.RUN30_CABINET_GUIDANCE,
-        serve.RUN30_CABINET_GUIDANCE)
+        "cp frozen/solution.py" not in serve.RUN31_CABINET_GUIDANCE
+        and "cp frozen/model.ifc" not in serve.RUN31_CABINET_GUIDANCE,
+        serve.RUN31_CABINET_GUIDANCE)
   # The run-29 fixture stays on disk as a regression control, but the
   # harness no longer reads it at run time.
   check("serve.py never references the run29 fixture path",
@@ -5213,8 +5240,9 @@ def test_no_frozen_machinery():
 
 
 def test_cabinet_gate_on_fixtures():
-  print("cabinet gate (round 30): the run-29 model FAILS with 18 missing "
-        "cabinets; the rack-complete model PASSES with 0/112")
+  print("cabinet gate (round 31): the run-29 model FAILS with 66 missing "
+        "official cabinets; the run-30 model FAILS with 48; the "
+        "rack-complete model PASSES with 0/128")
   try:
     import ifcopenshell  # noqa: F401
   except ImportError:
@@ -5241,64 +5269,73 @@ def test_cabinet_gate_on_fixtures():
   out29 = run_gate("run29-trimmed-model")
   check("run-29 model fails the cabinet gate",
         "CABINET_GATE: FAIL" in out29, out29)
-  check("run-29 model misses exactly 18 cabinets",
-        "CABINET missing: 18" in out29, out29)
-  check("run-29 gate names the missing racks (step 0 IDs)",
-        "Rack-A-16" in out29 and "Rack-D-21" in out29
-        and "Rack-E-16" in out29, out29)
-  check("run-29 gate counts per row match step 0",
-        "row A: 19 racks, tray 15/19 full" in out29
-        and "row F: 17 racks, tray 17/17 full" in out29, out29)
-  out30 = run_gate("run30-cabinet-complete-model")
+  check("run-29 model misses exactly 66 official cabinets",
+        "CABINET missing: 66" in out29, out29)
+  check("run-29 gate names the missing official racks",
+        "CABINET MISS A A08" in out29 and "CABINET MISS C C10" in out29
+        and "CABINET MISS F F20" in out29, out29)
+  check("run-29 gate counts per row match the official set",
+        "row A: 22 official, 14 matched" in out29
+        and "row F: 20 official, 7 matched" in out29, out29)
+  out30 = run_gate("run30-delivered-model")
+  check("run-30 model fails the cabinet gate",
+        "CABINET_GATE: FAIL" in out30, out30)
+  check("run-30 model misses exactly 48 official cabinets",
+        "CABINET missing: 48" in out30, out30)
+  check("run-30 gate counts per row match the official set",
+        "row A: 22 official, 15 matched" in out30
+        and "row F: 20 official, 7 matched" in out30, out30)
+  out31 = run_gate("run31-cabinet-complete-model")
   check("rack-complete model passes the cabinet gate",
-        "CABINET_GATE: PASS" in out30, out30)
+        "CABINET_GATE: PASS" in out31, out31)
   check("rack-complete model misses 0 cabinets",
-        "CABINET missing: 0" in out30, out30)
+        "CABINET missing: 0" in out31, out31)
   check("rack-complete model serves every row fully",
-        "row A: 19 racks, tray 19/19 full, busway 19/19 full" in out30
-        and "row D: 21 racks, tray 21/21 full, busway 21/21 full" in out30,
-        out30)
+        "row A: 22 official, 22 matched, tray 22/22 full, busway 22/22 full" in out31
+        and "row D: 23 official, 23 matched, tray 23/23 full, busway 23/23 full" in out31,
+        out31)
 
 
 def test_cabinet_gate_scores():
-  print("cabinet gate score parsing (round 30)")
+  print("cabinet gate score parsing (round 31)")
   check("SKIP is conclusive not-applicable",
         serve._cabinet_gate_scores(
             "exit code 0\nCABINET_GATE: SKIP (no racks in this task)")
         == {"missing": 0, "racks": 0, "applicable": False, "ok": True})
-  check("PASS parses 0 missing on 112 racks",
+  check("PASS parses 0 missing on 128 racks",
         serve._cabinet_gate_scores(
-            "exit code 0\nCABINET rows: 6, racks: 112\n"
+            "exit code 0\nCABINET rows: 6, racks: 128\n"
             "CABINET missing: 0\nCABINET_GATE: PASS")
-        == {"missing": 0, "racks": 112, "applicable": True, "ok": True})
-  check("FAIL parses 18 missing on 112 racks",
+        == {"missing": 0, "racks": 128, "applicable": True, "ok": True})
+  check("FAIL parses 66 missing on 128 racks",
         serve._cabinet_gate_scores(
-            "exit code 0\nCABINET rows: 6, racks: 112\n"
-            "CABINET MISS A Rack-A-16: centre x=14700 tray gap 321mm (east)\n"
-            "CABINET missing: 18\nCABINET_GATE: FAIL")
-        == {"missing": 18, "racks": 112, "applicable": True, "ok": False})
-  check("FAIL with 0 racks is ok False (ranks in the failing layer)",
+            "exit code 0\nCABINET rows: 6, racks: 128\n"
+            "CABINET MISS A A08: no rack in model (official x=[6600, 7400])\n"
+            "CABINET missing: 66\nCABINET_GATE: FAIL")
+        == {"missing": 66, "racks": 128, "applicable": True, "ok": False})
+  check("FAIL with 0 model racks reports 128 missing (ok False)",
         serve._cabinet_gate_scores(
-            "exit code 0\nCABINET rows: 6, racks: 0\n"
-            "CABINET missing: 0\nCABINET_GATE: FAIL")
-        == {"missing": 0, "racks": 0, "applicable": True, "ok": False})
+            "exit code 0\nCABINET rows: 6, racks: 128\n"
+            "CABINET model racks: 0\n"
+            "CABINET missing: 128\nCABINET_GATE: FAIL")
+        == {"missing": 128, "racks": 128, "applicable": True, "ok": False})
   check("no missing line is inconclusive",
         serve._cabinet_gate_scores(
             "exit code 0\nCABINET_GATE: FAIL") == {})
 
 
 async def test_cabinet_gate_fail_stop_solve():
-  print("cabinet gate drives a fix round in solve() (round 30): the "
+  print("cabinet gate drives a fix round in solve() (round 31): the "
         "round-1 FAIL names the missing racks to the worker, the "
         "round-2 PASS verifies")
   session = FakeSession(21600)
   session.instruction = "Route the cable tray, busway and chilled water."
   cabinet_fail = (
-      "exit code 0\nCABINET rows: 6, racks: 112\n"
-      "CABINET MISS A Rack-A-16: centre x=14700 tray gap 321mm (east); "
+      "exit code 0\nCABINET rows: 6, racks: 128\n"
+      "CABINET MISS A A17: centre x=14700 tray gap 321mm (east); "
       "busway gap 321mm (east)\n"
-      "CABINET missing: 18\n"
-      "CABINET FAIL: A Rack-A-16 (centre x=14700) tray gap 321mm (east); "
+      "CABINET missing: 66\n"
+      "CABINET FAIL: A A17 tray gap 321mm (east); "
       "busway gap 321mm (east)\n"
       "CABINET_GATE: FAIL")
   FakeAgent.reset(
@@ -5323,8 +5360,8 @@ async def test_cabinet_gate_fail_stop_solve():
         worker.resumes)
   check("cabinet gaps reached the worker",
         "CABINET" in worker.resumes[0]
-        and "Rack-A-16" in worker.resumes[0]
-        and "18" in worker.resumes[0], worker.resumes[0])
+        and "A17" in worker.resumes[0]
+        and "66" in worker.resumes[0], worker.resumes[0])
   check("result verified after the cabinet fix",
         "Independent verification: PASS." in result, repr(result))
   check("final verdict carries the cabinet PASS",
@@ -5628,7 +5665,7 @@ async def main():
   test_run24_offline_variants()
   test_conn_gate_run25_replay()
   test_sep_gate_run24_twelve_clashes()
-  test_run30_cabinet_guidance_mounted()
+  test_run31_cabinet_guidance_mounted()
   test_run25_A_variant_gates()
   test_run25_AB_variant_gates()
   test_layered_ranking()

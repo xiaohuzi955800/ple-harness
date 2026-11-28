@@ -300,17 +300,28 @@ P1-1 长度（P0 全部通过后再做）：删掉北环线 CHW-NorthPerimeter�
 # A+B east-end table built on the fitted lengths is void on B/F, which
 # read 81.8%, not 82%, under the corrected gate.) P0 is untouched.
 
-RUN30_CABINET_GUIDANCE = """
-本轮只修一件事：每个机柜都必须有托盘和母线服务。上一轮 0.726012 的模型
-留了 18 个机柜没服务（A 4、B 3、C 3、D 4、E 4、F 0），不合格；本轮分数
-约 0.659 是预期（修好要加约 35,800 mm，总长约 389,006 mm），不是失败，
-不许为了追分再缩 header。
-机柜服务规则（通用规则，按机柜位置和连通关系算，不许写死）：
-每排的托盘 header 和母线 header 在 x 方向上必须盖住该排每个机柜的
-整个 x 范围 [机柜中心-300, 机柜中心+300]，只盖到中心不算。header 的
-东端按该排最东机柜的东沿算、西端按最西机柜的西沿算——从你建的机柜
-位置算出来，不许写死排号、坐标或某个剪切长度；这条规则换一套排布
-（改名、乱序、镜像、平移、源端换侧、排长不同）也要照样成立。
+RUN31_CABINET_GUIDANCE = """
+第 31 轮：本轮只修一件事，回到上一轮之前那套生成逻辑，用官方 128 台机柜
+重新生成，补上一步的三个错。上一轮失败：agent 从零重建、机柜集合
+自己定了（不是官方数）、冷水排头延到了排端、母线与冷水只差 132 毫米。
+本轮不追任何旧分数——此前最高的分数是在错误模型上算出来的
+（机柜数不对、CRAH 高度建错），不是目标。
+官方机柜 128 台（A-601 机柜表 + A-101 bay 序列，不许自行布柜）：
+每排数量 A 22、B 23、C 18、D 23、E 22、F 20；每排是不同宽度 bay
+的序列，自西端累加宽度定位，不是 600 毫米等距填充；800 宽分配柜
+（N1）共 9 台，位置是 A08、B10/B11、C10、D08/D09、E10、F10/F11；
+虚线备用位不计入；每排被一条横向通道打断，通道东沿各排共用。
+各排东沿：A 19200、B 19800、C 19400、D 19800、E 19200、F 20200。
+机柜服务规则（逐柜门禁按此点名）：
+每台官方机柜的整个 x 范围 [x0, x1] 都要被该排托盘 header 和母线
+header 盖住，C1 柜 600 宽、N1 柜 800 宽，只盖到中心不算。
+冷水排头只到该排最东 in-row CRAH，不许延到排端：最东 CRAH 中心
+A 15900、B 16500、C 14900、D 16500、E 15900、F 17500。
+叠放间距：母线与冷水之间、任何两层叠放走线之间至少 300 毫米
+（上一轮只留 132 毫米，7 处违规）。
+建模纠正：CRAH 高 2000（不是 2500）；in-row CRAH 600×1200
+（沿墙 CRAH 1200×900）；机柜类别 IfcFurniture / USERDEFINED /
+"Rack"（不是 IfcBuildingElementProxy）。
 不要复制任何现成文件：工作目录里没有 frozen/，也没有预制模型可抄；
 你必须从题目输入（ground_truth.json、图纸）自己写 solution.py 生成
 模型。交付的是你当轮生成的模型，harness 会把你通过门禁的模型当作
@@ -321,15 +332,16 @@ RUN30_CABINET_GUIDANCE = """
 / 官方排长。邻排 header 在排带 ±2500 mm 内时计入本排。官方排长
 （机柜口径）：A 17400、B 18000、C 17600、D 18000、E 17400、F 18400；
 排起点 x=1825（D 排 1787）。但只看覆盖率不够：官方覆盖率是长度比，
-81.1% 的覆盖率和 18 个机柜没服务可以同时存在——所以必须逐柜查。
-逐柜门禁：/tmp/cabinet_gate.py（新增，第五道门禁，失败即停）。
-它按机柜逐个点名：缺失的机柜名、中心 x、托盘/母线各缺多少毫米。
+机柜没建出来覆盖率也可能照样过——所以必须逐柜查。
+逐柜门禁：/tmp/cabinet_gate.py（第五道门禁，失败即停）。
+它按官方 128 台逐个点名：缺失的机柜名、中心 x、托盘/母线各缺多少毫米。
 按它点名的位置去修：把那排的 header 延长到缺失机柜的东沿（或西沿），
 不要重写整个文件。修完重跑门禁，缺失必须归零。
-长度：机柜修好后总长约 389,006 mm、长度比约 1.49，长度轮会触发；
-长度轮只许做结构性缩短（主干、并行段、删多余 tie），绝不许把 header
-东端缩到机柜服务范围之外——逐柜门禁一破就回退。
-验收（四项全过才算数）：① 逐柜缺失 0/112（cabinet_gate）；② 每排每服务
+长度：正确几何的完整模型总长约 411,600 mm（长度比约 0.633），
+总长 400,000 mm 起步是正常的；长度轮只许做结构性缩短（主干、并行段、
+删多余 tie），绝不许把 header 东端缩到机柜服务范围之外——逐柜门禁
+一破就回退。
+验收（四项全过才算数）：① 逐柜缺失 0/128（cabinet_gate）；② 每排每服务
 覆盖 ≥80%（conn_gate）；③ SEP 0、CHW 1 个网络；④ 交付的 solution.py
 与 model.ifc 就是最后一轮门禁测过的那两个文件（哈希绑定在报告里）。
 改完跑 /tmp/sep_gate.py、/tmp/conn_gate.py 和 /tmp/cabinet_gate.py。
@@ -1316,11 +1328,11 @@ class Agent:
       # follow immediately after them (run 21: length is the only big
       # loss left once the hard constraints pass), then the run-23
       # measured patches (the exact CHW breaks and D01 clashes, verified
-      # offline), then the run-30 cabinet guidance (every cabinet fully
+      # offline), then the run-31 cabinet guidance (official 128 cabinets, every cabinet fully
       # served by tray and busway, computed from the rack positions —
       # the run-29 frozen model is gone, the agent generates its own),
       # still ahead of the worker prompt itself.
-      prompt = WORKER_HARD_RULES + LENGTH_RULES + RUN23_PATCHES + RUN30_CABINET_GUIDANCE + prompt
+      prompt = WORKER_HARD_RULES + LENGTH_RULES + RUN23_PATCHES + RUN31_CABINET_GUIDANCE + prompt
     if "ifc" in instr or is_routing:
       # Routing tasks produce IFC models, so they need the validation
       # snippet even when the instruction never says "IFC".
@@ -3972,16 +3984,27 @@ def main():
 main()
 """
 CABINET_GATE_SCRIPT = """
-# Cabinet-service gate (round 30, 2026-11-28): every cabinet in the
-# model must be fully covered in x by its row's tray header AND its
-# busway header (the 'cabinet served' definition fixed in step 0:
-# full coverage to the edge, both services, not centre-only).
-# Rows are derived from the racks' y-centres (no hardcoded rows);
-# each segment is assigned to its nearest row by y-centre; coverage
-# is the union of that row's segments' x-intervals per service
-# (a header split by a column jog still counts). CHW does not serve
-# cabinets. Connectivity (1 component per service) is the CONN
-# gate's job — the two gates together enforce the full definition.
+# 逐柜门禁脚本（第 31 次第 2 轮，离线版）。
+#
+# 核对官方 128 台机柜是否都在模型里、且每台都被托盘和母线 header
+# 在 x 方向上全覆盖。分母钉死 128 台——机柜集合来自题目输入
+# （A-601 机柜表 + A-101 bay 序列，见 run31-official-racks.py），
+# 不是模型自己带的数目。第 30 次的教训：只查模型自身机柜时，
+# agent 自定 119 台也能过关（0/119），官方 128 台里仍有 9 台
+# 从没建过、也没被服务。
+#
+# 规则：
+#   机柜已服务 ⟺ 模型里有该官方机柜（位置对上）且该排托盘 header
+#   与母线 header 都盖住它的整个 x 范围 [x0, x1]（C1 600 宽、N1 800 宽）。
+#   连通性由 CONN 门禁另行保证。CHW 不归机柜。
+#   缺失 = 官方机柜在模型里找不到；未服务 = 找到了但托盘/母线
+#   没盖满；多余 = 模型里有、官方没有的机柜（只报数，不计入缺失，
+#   避免同一处位置偏差被重复罚两次）。
+#
+# 匹配容差：中心 x 差 ≤100 mm、宽度差 ≤50 mm、排中心线差 ≤600 mm。
+# 线段按 y 中心就近归入官方排（header 离中心线 ≤600 mm，排距 ≥2400 mm）。
+#
+# 退出：打印 CABINET_GATE: PASS / FAIL / SKIP。
 import glob, json, math, sys
 
 try:
@@ -3991,6 +4014,24 @@ except Exception as exc:  # noqa: BLE001
     sys.exit(0)
 
 JOIN_TOL = 250.0  # 与 CONN 门禁同一定义（仅作记录；本门禁只查覆盖）
+
+# 官方机柜集合（A-601 + A-101 bay 序列累加，run31-official-racks.py 生成并断言）：
+# (编号, 型号, x0, x1)，x 自西端 1800 起算；N1 800 宽，C1 600 宽。
+OFFICIAL_RACKS = {
+    "A": [("A01", "C1", 1800, 2400), ("A02", "C1", 2400, 3000), ("A03", "C1", 3000, 3600), ("A04", "C1", 3600, 4200), ("A05", "C1", 4800, 5400), ("A06", "C1", 5400, 6000), ("A07", "C1", 6000, 6600), ("A08", "N1", 6600, 7400), ("A09", "C1", 7400, 8000), ("A10", "C1", 8000, 8600), ("A11", "C1", 8600, 9200), ("A12", "C1", 11400, 12000), ("A13", "C1", 12000, 12600), ("A14", "C1", 12600, 13200), ("A15", "C1", 13200, 13800), ("A16", "C1", 13800, 14400), ("A17", "C1", 14400, 15000), ("A18", "C1", 16200, 16800), ("A19", "C1", 16800, 17400), ("A20", "C1", 17400, 18000), ("A21", "C1", 18000, 18600), ("A22", "C1", 18600, 19200)],
+    "B": [("B01", "C1", 1800, 2400), ("B02", "C1", 2400, 3000), ("B03", "C1", 3000, 3600), ("B04", "C1", 3600, 4200), ("B05", "C1", 4800, 5400), ("B06", "C1", 5400, 6000), ("B07", "C1", 6000, 6600), ("B08", "C1", 6600, 7200), ("B09", "C1", 7200, 7800), ("B10", "N1", 7800, 8600), ("B11", "N1", 8600, 9400), ("B12", "C1", 11400, 12000), ("B13", "C1", 12000, 12600), ("B14", "C1", 12600, 13200), ("B15", "C1", 13200, 13800), ("B16", "C1", 13800, 14400), ("B17", "C1", 14400, 15000), ("B18", "C1", 15000, 15600), ("B19", "C1", 16800, 17400), ("B20", "C1", 17400, 18000), ("B21", "C1", 18000, 18600), ("B22", "C1", 18600, 19200), ("B23", "C1", 19200, 19800)],
+    "C": [("C01", "C1", 1800, 2400), ("C02", "C1", 2400, 3000), ("C03", "C1", 3000, 3600), ("C04", "C1", 4200, 4800), ("C05", "C1", 4800, 5400), ("C06", "C1", 5400, 6000), ("C07", "C1", 6000, 6600), ("C08", "C1", 6600, 7200), ("C09", "C1", 7200, 7800), ("C10", "N1", 11400, 12200), ("C11", "C1", 12200, 12800), ("C12", "C1", 12800, 13400), ("C13", "C1", 13400, 14000), ("C14", "C1", 14000, 14600), ("C15", "C1", 15800, 16400), ("C16", "C1", 17600, 18200), ("C17", "C1", 18200, 18800), ("C18", "C1", 18800, 19400)],
+    "D": [("D01", "C1", 1800, 2400), ("D02", "C1", 2400, 3000), ("D03", "C1", 3000, 3600), ("D04", "C1", 3600, 4200), ("D05", "C1", 4800, 5400), ("D06", "C1", 5400, 6000), ("D07", "C1", 6000, 6600), ("D08", "N1", 6600, 7400), ("D09", "N1", 7400, 8200), ("D10", "C1", 8200, 8800), ("D11", "C1", 8800, 9400), ("D12", "C1", 11400, 12000), ("D13", "C1", 12000, 12600), ("D14", "C1", 12600, 13200), ("D15", "C1", 13200, 13800), ("D16", "C1", 13800, 14400), ("D17", "C1", 14400, 15000), ("D18", "C1", 15000, 15600), ("D19", "C1", 16800, 17400), ("D20", "C1", 17400, 18000), ("D21", "C1", 18000, 18600), ("D22", "C1", 18600, 19200), ("D23", "C1", 19200, 19800)],
+    "E": [("E01", "C1", 1800, 2400), ("E02", "C1", 2400, 3000), ("E03", "C1", 3000, 3600), ("E04", "C1", 3600, 4200), ("E05", "C1", 4800, 5400), ("E06", "C1", 5400, 6000), ("E07", "C1", 6000, 6600), ("E08", "C1", 6600, 7200), ("E09", "C1", 7200, 7800), ("E10", "N1", 7800, 8600), ("E11", "C1", 8600, 9200), ("E12", "C1", 11400, 12000), ("E13", "C1", 12000, 12600), ("E14", "C1", 12600, 13200), ("E15", "C1", 13200, 13800), ("E16", "C1", 13800, 14400), ("E17", "C1", 14400, 15000), ("E18", "C1", 16200, 16800), ("E19", "C1", 16800, 17400), ("E20", "C1", 17400, 18000), ("E21", "C1", 18000, 18600), ("E22", "C1", 18600, 19200)],
+    "F": [("F01", "C1", 1800, 2400), ("F02", "C1", 2400, 3000), ("F03", "C1", 3000, 3600), ("F04", "C1", 3600, 4200), ("F05", "C1", 4800, 5400), ("F06", "C1", 5400, 6000), ("F07", "C1", 6000, 6600), ("F08", "C1", 6600, 7200), ("F09", "C1", 7200, 7800), ("F10", "N1", 11400, 12200), ("F11", "N1", 12200, 13000), ("F12", "C1", 13000, 13600), ("F13", "C1", 13600, 14200), ("F14", "C1", 14200, 14800), ("F15", "C1", 14800, 15400), ("F16", "C1", 15400, 16000), ("F17", "C1", 17800, 18400), ("F18", "C1", 18400, 19000), ("F19", "C1", 19000, 19600), ("F20", "C1", 19600, 20200)],
+}
+ROW_Y = {"A": 3000, "B": 6000, "C": 8400, "D": 11400, "E": 13800, "F": 16800}
+OFFICIAL_TOTAL = sum(len(v) for v in OFFICIAL_RACKS.values())
+assert OFFICIAL_TOTAL == 128
+
+MATCH_CX_TOL = 100.0   # 中心 x 容差
+MATCH_W_TOL = 50.0     # 宽度容差（C1 600 与 N1 800 相差 200，不会误配）
+MATCH_CY_TOL = 600.0   # 排归属容差（排距 ≥2400）
 
 
 def _v(p):
@@ -4184,12 +4225,11 @@ def main():
         amin, amax = _aabb(*b)
         items.append((p, amin, amax))
 
+    # 机柜：ObjectType "Rack"（建模合同）。类别接受 IfcFurniture
+    #（第 31 轮合同）与 IfcBuildingElementProxy（29/30 次旧模型），
+    #类别不是门禁的判断项；ObjectType 为空时才用 Name 兜底。
     racks = []
     for p, amin, amax in items:
-        # Racks carry ObjectType "Rack" (the modelling contract) — in
-        # this model they are IfcBuildingElementProxy, NOT IfcFurniture,
-        # so the class is not part of the test. Name fallback only when
-        # ObjectType is empty, mirroring the segment classification.
         norm = _normalize_objecttype(p.ObjectType)
         if 'rack' in norm or (not norm and (p.Name or '').startswith('Rack')):
             racks.append((p.Name or 'Rack', amin, amax))
@@ -4200,40 +4240,24 @@ def main():
         print("CABINET_GATE: SKIP")
         return
 
-    print(f"CABINET rows: {len(gt_rows)}, racks: {len(racks)}")
-    if not racks:
-        print(f"CABINET FAIL: no racks modelled but ground truth has "
-              f"{len(gt_rows)} cabinet rows")
-        print("CABINET missing: 0")
-        print("CABINET_GATE: FAIL")
-        return
+    print(f"CABINET rows: 6, racks: {OFFICIAL_TOTAL}")
+    print(f"CABINET model racks: {len(racks)}")
 
-    # 排：按机柜 y 中心聚类（同一排的机柜 y 中心相同，容差 1 mm）。
-    racks_sorted = sorted(racks, key=lambda r: ((r[1][1] + r[2][1]) / 2.0,
-                                                (r[1][0] + r[2][0]) / 2.0))
-    row_groups = []  # [(y_centre, [rack, ...])]
-    for name, amin, amax in racks_sorted:
+    # 模型机柜按排归属（最近官方中心线，容差 600 mm）。
+    by_row = {row: [] for row in OFFICIAL_RACKS}  # row -> [(name, cx, w)]
+    unassigned = []
+    for name, amin, amax in racks:
+        cx = (amin[0] + amax[0]) / 2.0
         cy = (amin[1] + amax[1]) / 2.0
-        if row_groups and abs(cy - row_groups[-1][0]) <= 1.0:
-            row_groups[-1][1].append((name, amin, amax))
+        w = amax[0] - amin[0]
+        row = min(ROW_Y, key=lambda r: abs(ROW_Y[r] - cy))
+        if abs(ROW_Y[row] - cy) <= MATCH_CY_TOL:
+            by_row[row].append((name, cx, w))
         else:
-            row_groups.append((cy, [(name, amin, amax)]))
+            unassigned.append((name, cx, cy))
 
-    def row_label(cy):
-        best = None
-        for r in gt_rows:
-            try:
-                d = abs(float(r.get('y_centre', 0)) - cy)
-            except (TypeError, ValueError):
-                continue
-            if best is None or d < best[0]:
-                best = (d, r.get('name'))
-        if best and best[0] <= 600.0 and best[1]:
-            return str(best[1])
-        return f"y={cy:.0f}"
-
-    # 线段：只取托盘/母线（CHW 不归机柜），按 y 中心就近归入一排。
-    segs = {'tray': [], 'busway': []}  # row_idx -> [(x0, x1)]
+    # 线段：只取托盘/母线（CHW 不归机柜），按 y 中心就近归入官方排。
+    segs = {'tray': [], 'busway': []}  # row -> [(x0, x1)]
     fallback_n = 0
     for p, amin, amax in items:
         if not p.is_a('IfcFlowSegment'):
@@ -4244,32 +4268,48 @@ def main():
         if via_fallback:
             fallback_n += 1
         cy = (amin[1] + amax[1]) / 2.0
-        ri = min(range(len(row_groups)),
-                 key=lambda i: abs(row_groups[i][0] - cy))
-        segs[svc].append((ri, amin[0], amax[0]))
+        row = min(ROW_Y, key=lambda r: abs(ROW_Y[r] - cy))
+        segs[svc].append((row, amin[0], amax[0]))
 
     unions = {}
     for svc in ('tray', 'busway'):
-        for ri in range(len(row_groups)):
-            unions[(svc, ri)] = _union(
-                [(a, b) for (r, a, b) in segs[svc] if r == ri])
+        for row in OFFICIAL_RACKS:
+            unions[(svc, row)] = _union(
+                [(a, b) for (r, a, b) in segs[svc] if r == row])
 
     if fallback_n:
         print(f"CABINET WARNING: {fallback_n} segment(s) classified by "
               "Name fallback (grader uses ObjectType) — set ObjectType exactly")
 
-    missing = []
-    for ri, (cy, members) in enumerate(row_groups):
-        label = row_label(cy)
-        t_full = b_full = 0
-        for name, amin, amax in members:
-            x0, x1 = amin[0], amax[0]
-            t_ok, t_e, t_w = _covered(unions[('tray', ri)], x0, x1)
-            b_ok, b_e, b_w = _covered(unions[('busway', ri)], x0, x1)
+    missing = []   # (row, id, reason)
+    extra_n = len(unassigned)
+    for row in "ABCDEF":
+        members = sorted(by_row[row], key=lambda m: m[1])
+        used = set()
+        t_full = b_full = matched = 0
+        for rid, kind, x0, x1 in OFFICIAL_RACKS[row]:
+            ocx = (x0 + x1) / 2.0
+            ow = x1 - x0
+            # 最近且未用的同排模型机柜。
+            best = None
+            for i, (name, cx, w) in enumerate(members):
+                if i in used:
+                    continue
+                if abs(cx - ocx) <= MATCH_CX_TOL and abs(w - ow) <= MATCH_W_TOL:
+                    if best is None or abs(cx - ocx) < abs(members[best][1] - ocx):
+                        best = i
+            if best is None:
+                missing.append((row, rid, "no rack in model"))
+                print(f"CABINET MISS {row} {rid}: no rack in model "
+                      f"(official x=[{x0:.0f}, {x1:.0f}])")
+                continue
+            used.add(best)
+            matched += 1
+            t_ok, t_e, t_w = _covered(unions[('tray', row)], x0, x1)
+            b_ok, b_e, b_w = _covered(unions[('busway', row)], x0, x1)
             t_full += t_ok
             b_full += b_ok
             if not (t_ok and b_ok):
-                cx = (x0 + x1) / 2.0
                 parts = []
                 if not t_ok:
                     side = 'east' if t_e >= t_w else 'west'
@@ -4277,24 +4317,28 @@ def main():
                 if not b_ok:
                     side = 'east' if b_e >= b_w else 'west'
                     parts.append(f"busway gap {max(b_e, b_w):.0f}mm ({side})")
-                missing.append((label, name, cx, "; ".join(parts)))
-                print(f"CABINET MISS {label} {name}: centre x={cx:.0f} "
+                missing.append((row, rid, "; ".join(parts)))
+                print(f"CABINET MISS {row} {rid}: centre x={ocx:.0f} "
                       f"{'; '.join(parts)}")
-        print(f"CABINET row {label}: {len(members)} racks, "
-              f"tray {t_full}/{len(members)} full, "
-              f"busway {b_full}/{len(members)} full")
+        extra_n += len(members) - len(used)
+        print(f"CABINET row {row}: {len(OFFICIAL_RACKS[row])} official, "
+              f"{matched} matched, tray {t_full}/{len(OFFICIAL_RACKS[row])} full, "
+              f"busway {b_full}/{len(OFFICIAL_RACKS[row])} full")
 
+    if unassigned:
+        for name, cx, cy in unassigned:
+            print(f"CABINET EXTRA (no row): {name} centre=({cx:.0f}, {cy:.0f})")
+    print(f"CABINET extra: {extra_n}")
     print(f"CABINET missing: {len(missing)}")
     if missing:
-        for label, name, cx, detail in missing:
-            print(f"CABINET FAIL: {label} {name} (centre x={cx:.0f}) {detail}")
+        for row, rid, detail in missing:
+            print(f"CABINET FAIL: {row} {rid} {detail}")
         print("CABINET_GATE: FAIL")
     else:
         print("CABINET_GATE: PASS")
 
 
 main()
-
 """
 CABINET_GATE_COMMAND = "python3 - <<'PYEOF'\n" + CABINET_GATE_SCRIPT + "\nPYEOF"
 
@@ -4492,8 +4536,10 @@ def _connectivity_gate_scores(out: str) -> dict:
 async def _cabinet_gate(worker: Agent) -> tuple[str, dict]:
   """Runs the deterministic cabinet-service gate and returns failures as gaps.
 
-  Round 30: every cabinet in the model must be fully covered in x by its
-  row's tray header AND its busway header (the 'cabinet served'
+  Round 31: every OFFICIAL cabinet (the pinned 128-cabinet set from
+  A-601, not the model's own racks) must be present in the model and
+  fully covered in x by its row's tray header AND its busway header
+  (the 'cabinet served'
   definition fixed in step 0). The gate runs in the task container
   through the worker's bash tool, on routing tasks only (see
   ROUTING_KEYWORDS). It returns ("", scores) when the task is not a
@@ -4535,9 +4581,9 @@ def _cabinet_gate_scores(out: str) -> dict:
   must not compare unknowns). A SKIP means the task has no cabinet rows:
   applicable=False, missing=0, ok=True — a conclusive not-applicable
   result, so the score vector is still built (unlike a gate that could
-  not run). A FAIL with 0 racks (ground truth has rows but the model
-  has no racks) reports ok=False so the model ranks in the failing
-  layer even though missing counts 0.
+  not run). A FAIL with 0 model racks reports missing 128 (every
+  official cabinet missing) and ok=False, so the model ranks in the
+  failing layer.
   """
   if "CABINET_GATE: SKIP" in out:
     return {"missing": 0, "racks": 0, "applicable": False, "ok": True}
@@ -4733,9 +4779,10 @@ def _gate_score_vector(unit: dict, ifc: dict, sep: dict, conn: dict,
       "max_components": max(components.values()) if components else 0,
       "components": dict(components),
       "rows_below_80": conn.get("rows_below_80", 0),
-      # Cabinet service (round 30): missing cabinets and the gate's own
+      # Cabinet service (round 31): missing official cabinets and the gate's own
       # ok flag. A model with no racks on a cabinet-row task reports
-      # missing 0 but ok False, so it still ranks in the failing layer.
+      # missing 128 (every official cabinet missing) and ok False,
+      # so it still ranks in the failing layer.
       "cabinet_missing": cabinet.get("missing", 0),
       "cabinet_ok": cabinet.get("ok", True),
       "cabinet_applicable": cabinet.get("applicable", True),
