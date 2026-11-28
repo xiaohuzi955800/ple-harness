@@ -235,7 +235,7 @@ WORKER_HARD_RULES = """【最高优先级硬规则 - 必须严格遵守】
 2. solution.py 必须完全自包含：所有数字写成字面量，运行时禁止 open() 任何外部文件（包括 ground_truth.json）。
 3. 写完 solution.py 后，必须立刻在空目录测试它能否独立生成 model.ifc。
 4. 只有当独立生成的 model.ifc 通过门禁后，才允许进入下一阶段。
-5. 禁止自己手写碰撞检查脚本。必须调用 /tmp/sep_gate.py 和 /tmp/conn_gate.py，并在回复中引用它们输出的具体数字。
+5. 禁止自己手写碰撞检查脚本。必须调用 /tmp/sep_gate.py、/tmp/conn_gate.py 和 /tmp/cabinet_gate.py，并在回复中引用它们输出的具体数字。
 6. 如果门禁报了具体碰撞位置，修复时只改对应坐标，禁止重写整个文件。
 
 """
@@ -279,8 +279,8 @@ P0-2 D01 子图（整体改，一次改完，禁止逐段改）：第 22 轮的 
 • tray WestTrunk × tray Feeder 重叠 [54, 600, 127] mm：把 tray 主干在 x 方向收窄 54 mm（西侧面从 x=100 移到 x=154），Feeder（x 27..154）不动，与主干对接；主干东侧面保持在 x=700，6 行 header 起点不动。注意：不要把 Feeder 本身缩短到 73 mm——水平 tray 段两个水平方向都必须 ≥125 mm，否则会触发门禁的截面方向检查。
 • tray Row-D header × CHW Drop-D01 重叠 [168.3, 148.1, 127] mm：只把 D 行的 tray header 向南移 300 mm（不要动其它行的 header），让 D01 drop 从它旁边通过。
 • CHW Row-D header × CHW Branch-D01 重叠 [168.3, 84.1, 168.3] mm：把 Branch-D01 缩短 84.1 mm，让它停在 CHW Row-D header 的南表面（y=11291），不要做到 header 中心线。
-改完立即重跑 /tmp/sep_gate.py 和 /tmp/conn_gate.py，确认 SEP=0 且 CHW 仍为 1 个网络。
-P1-1 长度（P0 全部通过后再做）：删掉北环线 CHW-NorthPerimeter（已验证免费：省 24,916 mm，覆盖和连通不变）；南环线 CHW-SouthPerimeter 必须保留（它桥接着 4 个 drop：CHW-Drop-CRAH-01/02/03/04，删掉会让 CHW 从 7 个网络变成 10 个）。缩短行 header 只许缩到覆盖下限，改完必须重跑 /tmp/conn_gate.py 并确认每行每种服务覆盖 ≥80%，否则回退。
+改完立即重跑 /tmp/sep_gate.py、/tmp/conn_gate.py 和 /tmp/cabinet_gate.py，确认 SEP=0、CHW 仍为 1 个网络且逐柜缺失为 0。
+P1-1 长度（P0 全部通过后再做）：删掉北环线 CHW-NorthPerimeter（已验证免费：省 24,916 mm，覆盖和连通不变）；南环线 CHW-SouthPerimeter 必须保留（它桥接着 4 个 drop：CHW-Drop-CRAH-01/02/03/04，删掉会让 CHW 从 7 个网络变成 10 个）。缩短行 header 绝不许缩到机柜服务范围之外（header 必须盖住每排最东机柜的东沿，见第 30 轮指引），改完必须重跑 /tmp/conn_gate.py 和 /tmp/cabinet_gate.py 并确认每行每种服务覆盖 ≥80% 且逐柜缺失为 0，否则回退。
 
 """
 
@@ -300,60 +300,39 @@ P1-1 长度（P0 全部通过后再做）：删掉北环线 CHW-NorthPerimeter�
 # A+B east-end table built on the fitted lengths is void on B/F, which
 # read 81.8%, not 82%, under the corrected gate.) P0 is untouched.
 
-RUN25_LENGTH_GUIDANCE_AB = """【第 29 轮指引 — 冻结 run29 修剪版模型原样交付】
-覆盖按官方口径算（2026-11-27 校准：run 22/23/24/25d 共 72 格，最大误差
+RUN30_CABINET_GUIDANCE = """
+本轮只修一件事：每个机柜都必须有托盘和母线服务。上一轮 0.726012 的模型
+留了 18 个机柜没服务（A 4、B 3、C 3、D 4、E 4、F 0），不合格；本轮分数
+约 0.659 是预期（修好要加约 35,800 mm，总长约 389,006 mm），不是失败，
+不许为了追分再缩 header。
+机柜服务规则（通用规则，按机柜位置和连通关系算，不许写死）：
+每排的托盘 header 和母线 header 在 x 方向上必须盖住该排每个机柜的
+整个 x 范围 [机柜中心-300, 机柜中心+300]，只盖到中心不算。header 的
+东端按该排最东机柜的东沿算、西端按最西机柜的西沿算——从你建的机柜
+位置算出来，不许写死排号、坐标或某个剪切长度；这条规则换一套排布
+（改名、乱序、镜像、平移、源端换侧、排长不同）也要照样成立。
+不要复制任何现成文件：工作目录里没有 frozen/，也没有预制模型可抄；
+你必须从题目输入（ground_truth.json、图纸）自己写 solution.py 生成
+模型。交付的是你当轮生成的模型，harness 会把你通过门禁的模型当作
+本轮的版本（哈希绑定在最终报告里），不要在最后一轮门禁之后再换文件。
+覆盖仍按官方口径算（2026-11-27 校准：run 22/23/24/25d 共 72 格，最大误差
 0.0018）：每排每服务覆盖率 = 该服务所有线段（其 AABB y-区间与本排带
 ±2500 mm 相交）的 AABB x-区间并集（裁剪到 [排起点, 排起点+官方排长]）
-/ 官方排长。邻排 header 在排带 ±2500 mm 内时计入本排（25d 实测：A 排
-tray 84.8% 就是 B 排 header 的跨度；CHW C/E 旧残差 +0.073/+0.039 是
-同一机制，不是保守偏差）。官方排长（机柜口径）：A 17400、B 18000、
-C 17600、D 18000、E 17400、F 18400；排起点 x=1825（D 排 1787）。
-冻结模型 run29 修剪版（离线实测：SEP 0、CONN 通过、总长 353,206 mm、
-+35.5%、在 +40% 线内余 11,637 mm；新门禁逐排 tray/busway/CHW：
-A 84.1/84.1/100、B 81.2/81.2/81.8、C 83.1/83.1/83.7、
-D 81.2/81.2/82.0、E 83.8/83.8/85.6、F 81.1/81.1/86.2）：
-solution.py sha256 4f26aee1db74…、model.ifc sha256 bd98c85067b4…。
-交付铁律：交付的 solution.py 与 model.ifc 必须与冻结哈希逐字节一致，
-不一致门禁直接判 FAIL、不许提交。冻结的两个文件已经放在你的工作目录
-frozen/ 里（frozen/solution.py、frozen/model.ifc，开跑前由 harness 写入
-并核过哈希），照下面原样复制到 output/，不要重写路由，不要从
-solution.py 重新生成 model.ifc（GUID 每次不同，哈希对不上）：
-mkdir -p output && cp frozen/solution.py output/solution.py &&
-cp frozen/model.ifc output/model.ifc &&
-sha256sum output/solution.py output/model.ifc
-（须得 solution.py 4f26aee1db74…、model.ifc bd98c85067b4…）。
-不要去 tests/fixtures/ 找冻结文件：那个目录在你的工作目录之外、打不开
-（上一轮 agent 去那里找报 FileNotFoundError，只好自己重画，白白丢了分）。
-冻结模型的构造（只作记录，不要照此重建）：由第 28 次官方 0.722557 的
-交付模型（即 run27 修剪版）再修剪而来——tray/busway header 东端
-A 14679、B 16450、C 14679、D 16400、E 14679、F 16750（A/C/E 的 header
-不决定任何排的跨度，仍在最东机柜处；B/D/F 按覆盖下限 81.1% 剪到头，
-B 81.2%、D 81.2%、F 81.1%）；CHW header 东端 A 15914、B 16528、
-C 14923、D 16525、E 15922、F 17516（B/D/F 缩到各排最东 CRAH 分支仍能
-碰到 header 的位置，A/C/E 已在该位置）；其余全不动（西主干、南围边管、
-进线、drop、分支）。
-上一版冻结 run27 修剪版（solution.py 0eac0985bc73…、model.ifc
-ce503a75b252…、总长 354,895 mm、第 28 次官方 0.722557）已由 run29 修剪版取代，
-不要再交。更早的 run26 修剪版（solution.py bc1810f153cd…、model.ifc
-06b9b99001d8…、总长 356,081 mm）从未跑过官方分，也不要再交。run27 的底本——第 26 次交付模型（solution.py
-10c25ec809b7…、总长 386,120 mm、官方 0.664124、违规率 1.6%）原样
-保存在 tests/fixtures/run26-delivered-model/，也不要再交它。
-更早的 A+B（solution.py d7ae59a258eb6…、model.ifc 2599aa8173b0…、
-总长 361,197 mm）同样不要再交。
-三点目标状态：① 每排 ≥81.0% 已满足（最低 F 排 81.1%）；② 总长
-353,206 ≤ 356,569 mm 已满足（长度因子 260602/353206 = 0.7378，
-按违规率 1.6% 算可冲 0.7261，违规率 ≤1.9% 即可冲 0.72）；
-③ 违规率：底本实测 1.6%（官方，2 条 tray_stack_headroom），本次
-修剪只横向缩短了 header 东端、没动任何 z 高度和 y 位置、不产生
-新的临近线段对，预期 ≤1.6%，以官方跑分为准。**不要再缩 header
-东端**：本轮东端已按覆盖下限（离线 ≥81.1%）剪到头，再缩先丢
-覆盖、再丢分。A/C/E 的 tray/busway 东端也不要动：它们卡在最东
-机柜处，缩了机柜就没托盘了。
-万一实跑长度比超过 1.40 触发长度轮：只动非 header 部分，改完重跑门禁；
-任何一门不过就回退到冻结的修剪版模型，绝不缩 header。修剪版比值
-353206/260602 = 1.355 < 1.40，长度轮不触发。
-改完跑 /tmp/sep_gate.py 和 /tmp/conn_gate.py：每排每服务
-覆盖 ≥80%（设计目标 82–85%）、SEP 0、CHW 1 个网络，三项全过才算数。
+/ 官方排长。邻排 header 在排带 ±2500 mm 内时计入本排。官方排长
+（机柜口径）：A 17400、B 18000、C 17600、D 18000、E 17400、F 18400；
+排起点 x=1825（D 排 1787）。但只看覆盖率不够：官方覆盖率是长度比，
+81.1% 的覆盖率和 18 个机柜没服务可以同时存在——所以必须逐柜查。
+逐柜门禁：/tmp/cabinet_gate.py（新增，第五道门禁，失败即停）。
+它按机柜逐个点名：缺失的机柜名、中心 x、托盘/母线各缺多少毫米。
+按它点名的位置去修：把那排的 header 延长到缺失机柜的东沿（或西沿），
+不要重写整个文件。修完重跑门禁，缺失必须归零。
+长度：机柜修好后总长约 389,006 mm、长度比约 1.49，长度轮会触发；
+长度轮只许做结构性缩短（主干、并行段、删多余 tie），绝不许把 header
+东端缩到机柜服务范围之外——逐柜门禁一破就回退。
+验收（四项全过才算数）：① 逐柜缺失 0/112（cabinet_gate）；② 每排每服务
+覆盖 ≥80%（conn_gate）；③ SEP 0、CHW 1 个网络；④ 交付的 solution.py
+与 model.ifc 就是最后一轮门禁测过的那两个文件（哈希绑定在报告里）。
+改完跑 /tmp/sep_gate.py、/tmp/conn_gate.py 和 /tmp/cabinet_gate.py。
 """
 
 WORKER = SYSTEM.replace(
@@ -382,8 +361,7 @@ separation, entry distance, coverage) in your reply; a PASS that does not mentio
 collision check that printed a count but measured no geometry is a failed measurement, not a pass. Re-run \
 output/solution.py yourself so the deliverable regenerates. If everything holds, reply with \
 the single word PASS and nothing else. Otherwise reply with a numbered list of the gaps, each specific enough to \
-fix. When the task involves routing, re-run the harness gate scripts yourself (python3 /tmp/sep_gate.py and \
-python3 /tmp/conn_gate.py from the task directory) and quote their output — a PASS that does not quote the gate \
+fix. When the task involves routing, re-run the harness gate scripts yourself (python3 /tmp/sep_gate.py, python3 /tmp/conn_gate.py and python3 /tmp/cabinet_gate.py from the task directory) and quote their output — a PASS that does not quote the gate \
 scripts' numbers is not a pass. Never write your own bbox clash script to check collisions: ifcopenshell.geom \
 returns coordinates in metres, so a 2 mm threshold tested against its coordinates is really a 2000 mm threshold \
 and always reports 0 clashes — on a real run exactly such a script reported 0 while the gate measured 92. You have about {minutes} minutes for this checking step."""
@@ -604,7 +582,7 @@ model failed the separation gate on sprinkler clearance alone.
 self-check from that file (segment count and total length per service, entry distance, per-row coverage, CRAH \
 reach) and paste its output in your summary. A route you did not measure is a route you did not build.
 - **Check clashes and connectivity with the harness's own gate scripts — never with a script you write.** \
-Run `python3 /tmp/sep_gate.py` and `python3 /tmp/conn_gate.py` from the task directory and quote their output \
+Run `python3 /tmp/sep_gate.py`, `python3 /tmp/conn_gate.py` and `python3 /tmp/cabinet_gate.py` from the task directory and quote their output \
 in your summary; their numbers are the ones that count, and your summary must not claim a clash count, a \
 component count, or a coverage that contradicts them. Never write your own bbox clash script: \
 ifcopenshell.geom returns coordinates in METRES, so a 2 mm threshold tested against its coordinates is really \
@@ -612,7 +590,7 @@ a 2000 mm threshold and always reports 0 clashes — on a real run exactly such 
 gate measured 92, and the agent believed its own script. Never assert a clash count from zoning or placement \
 reasoning either: a self-check that prints "ALL GATES PASSED" from design intent, without a pairwise overlap \
 computation, is not a measurement.
-- **Keep your best model.** After every rewrite, run /tmp/sep_gate.py and /tmp/conn_gate.py and write down \
+- **Keep your best model.** After every rewrite, run /tmp/sep_gate.py, /tmp/conn_gate.py and /tmp/cabinet_gate.py and write down \
 the clash count and the component counts. Whenever a rewrite improves them, copy output/solution.py to \
 /tmp/best_solution.py. If a rewrite makes the clash count worse without improving connectivity, restore the \
 best copy (cp /tmp/best_solution.py output/solution.py) and fix from there — never answer with a model that \
@@ -1338,11 +1316,11 @@ class Agent:
       # follow immediately after them (run 21: length is the only big
       # loss left once the hard constraints pass), then the run-23
       # measured patches (the exact CHW breaks and D01 clashes, verified
-      # offline), then the run-25 A guidance (east ends recomputed per
-      # the official coverage definition from the run-23 baseline;
-      # the run-24 table was voided because it used the wrong model),
+      # offline), then the run-30 cabinet guidance (every cabinet fully
+      # served by tray and busway, computed from the rack positions —
+      # the run-29 frozen model is gone, the agent generates its own),
       # still ahead of the worker prompt itself.
-      prompt = WORKER_HARD_RULES + LENGTH_RULES + RUN23_PATCHES + RUN25_LENGTH_GUIDANCE_AB + prompt
+      prompt = WORKER_HARD_RULES + LENGTH_RULES + RUN23_PATCHES + RUN30_CABINET_GUIDANCE + prompt
     if "ifc" in instr or is_routing:
       # Routing tasks produce IFC models, so they need the validation
       # snippet even when the instruction never says "IFC".
@@ -3993,6 +3971,334 @@ def main():
 
 main()
 """
+CABINET_GATE_SCRIPT = """
+# Cabinet-service gate (round 30, 2026-11-28): every cabinet in the
+# model must be fully covered in x by its row's tray header AND its
+# busway header (the 'cabinet served' definition fixed in step 0:
+# full coverage to the edge, both services, not centre-only).
+# Rows are derived from the racks' y-centres (no hardcoded rows);
+# each segment is assigned to its nearest row by y-centre; coverage
+# is the union of that row's segments' x-intervals per service
+# (a header split by a column jog still counts). CHW does not serve
+# cabinets. Connectivity (1 component per service) is the CONN
+# gate's job — the two gates together enforce the full definition.
+import glob, json, math, sys
+
+try:
+    import ifcopenshell
+except Exception as exc:  # noqa: BLE001
+    print(f"CABINET_GATE: SKIP (ifcopenshell unavailable: {exc})")
+    sys.exit(0)
+
+JOIN_TOL = 250.0  # 与 CONN 门禁同一定义（仅作记录；本门禁只查覆盖）
+
+
+def _v(p):
+    return (float(p[0]), float(p[1]), float(p[2]))
+
+
+def _norm(v):
+    n = math.sqrt(sum(x * x for x in v)) or 1.0
+    return tuple(x / n for x in v)
+
+
+def _cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0])
+
+
+def _add(a, b):
+    return tuple(x + y for x, y in zip(a, b))
+
+
+def _sub(a, b):
+    return tuple(x - y for x, y in zip(a, b))
+
+
+def _scale(v, s):
+    return tuple(x * s for x in v)
+
+
+def _dot(a, b):
+    return sum(x * y for x, y in zip(a, b))
+
+
+def _matvec(cols, v):
+    return tuple(sum(cols[j][i] * v[j] for j in range(3)) for i in range(3))
+
+
+def _axis_frame(ap):
+    loc = _v(ap.Location.Coordinates) if getattr(ap, 'Location', None) else (0.0, 0.0, 0.0)
+    z = _norm(_v(ap.Axis.DirectionRatios)) if getattr(ap, 'Axis', None) else (0.0, 0.0, 1.0)
+    x = _norm(_v(ap.RefDirection.DirectionRatios)) if getattr(ap, 'RefDirection', None) else (1.0, 0.0, 0.0)
+    y = _norm(_cross(z, x))
+    x = _norm(_cross(y, z))
+    return loc, x, y, z
+
+
+def _world_frame(pl):
+    origin, x, y, z = (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)
+    chain, cur = [], pl
+    while cur is not None:
+        chain.append(cur)
+        cur = getattr(cur, 'PlacementRelTo', None)
+    for p in reversed(chain):
+        loc, px, py, pz = _axis_frame(p.RelativePlacement)
+        origin = _add(origin, _matvec((x, y, z), loc))
+        x, y, z = _matvec((x, y, z), px), _matvec((x, y, z), py), _matvec((x, y, z), pz)
+    return origin, x, y, z
+
+
+def _profile_bbox(prof):
+    if prof.is_a('IfcRectangleProfileDef'):
+        cx, cy = 0.0, 0.0
+        if getattr(prof, 'Position', None) and getattr(prof.Position, 'Location', None):
+            c = prof.Position.Location.Coordinates
+            cx, cy = float(c[0]), float(c[1])
+        xd, yd = float(prof.XDim), float(prof.YDim)
+        return (cx - xd / 2, cx + xd / 2), (cy - yd / 2, cy + yd / 2)
+    if prof.is_a('IfcArbitraryClosedProfileDef'):
+        pts = prof.OuterCurve.Points
+        xs = [float(p.Coordinates[0]) for p in pts]
+        ys = [float(p.Coordinates[1]) for p in pts]
+        return (min(xs), max(xs)), (min(ys), max(ys))
+    return (-0.5, 0.5), (-0.5, 0.5)
+
+
+def _box(product):
+    if getattr(product, 'ObjectPlacement', None) is None:
+        return None
+    if getattr(product, 'Representation', None) is None:
+        return None
+    try:
+        origin, x, y, z = _world_frame(product.ObjectPlacement)
+    except Exception:
+        return None
+    for rep in product.Representation.Representations:
+        for item in rep.Items:
+            if not item.is_a('IfcExtrudedAreaSolid'):
+                continue
+            if getattr(item, 'Position', None):
+                sloc, sx, sy, sz = _axis_frame(item.Position)
+                origin = _add(origin, _matvec((x, y, z), sloc))
+                x, y, z = (_matvec((x, y, z), sx), _matvec((x, y, z), sy),
+                           _matvec((x, y, z), sz))
+            (x0, x1), (y0, y1) = _profile_bbox(item.SweptArea)
+            dx, dy = (x1 - x0) / 2.0, (y1 - y0) / 2.0
+            cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+            depth = float(item.Depth)
+            ed = _matvec((x, y, z), _norm(_v(item.ExtrudedDirection.DirectionRatios)))
+            centre = _add(origin, _add(_add(_scale(x, cx), _scale(y, cy)),
+                                        _scale(ed, depth / 2.0)))
+            return centre, [(x, dx), (y, dy), (ed, depth / 2.0)]
+    return None
+
+
+def _aabb(centre, axes):
+    ext = [0.0, 0.0, 0.0]
+    for d, half in axes:
+        for i in range(3):
+            ext[i] += abs(d[i]) * half
+    return tuple(centre[i] - ext[i] for i in range(3)), tuple(centre[i] + ext[i] for i in range(3))
+
+
+def _normalize_objecttype(raw):
+    return ''.join((raw or '').strip().casefold().split()).replace('-', '').replace('_', '')
+
+
+def _name_service(name):
+    text = (name or '').lower()
+    if 'busway' in text:
+        return 'busway'
+    if 'tray' in text:
+        return 'tray'
+    if 'chw' in text or 'pipe' in text or 'chilled' in text:
+        return 'chw'
+    return None
+
+
+_OBJECT_TYPES = {'cabletray': 'tray', 'busway': 'busway', 'chw': 'chw', 'chwpipe': 'chw'}
+
+
+def _classify(product):
+    norm = _normalize_objecttype(product.ObjectType)
+    if norm in _OBJECT_TYPES:
+        return _OBJECT_TYPES[norm], False, None
+    for keyword, svc in (('busway', 'busway'), ('tray', 'tray'),
+                         ('chw', 'chw'), ('pipe', 'chw'), ('chilled', 'chw')):
+        if keyword in norm:
+            return svc, False, None
+    svc = _name_service(product.Name)
+    if svc is not None:
+        return svc, True, None
+    return None, False, 'unclassified'
+
+
+def _union(intervals):
+    # 合并 x 区间（相接也算连续），返回已排序的不交区间列表。
+    ivs = sorted((a, b) for a, b in intervals if b > a)
+    out = []
+    for a, b in ivs:
+        if out and a <= out[-1][1] + 0.5:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out
+
+
+def _covered(union, x0, x1):
+    # union 是否盖住 [x0, x1] 全区间。返回 (是否全盖, 东缺口, 西缺口)。
+    east_gap = 0.0
+    west_gap = 0.0
+    if not union:
+        return False, x1 - x0, x1 - x0
+    # 全盖 ⟺ 存在一个区间 [a,b] 使 a <= x0 且 b >= x1（区间已合并）。
+    for a, b in union:
+        if a <= x0 + 0.5 and b >= x1 - 0.5:
+            return True, 0.0, 0.0
+    east_gap = max(0.0, x1 - max(b for _, b in union))
+    west_gap = max(0.0, min(a for a, _ in union) - x0)
+    return False, east_gap, west_gap
+
+
+def main():
+    files = sorted(glob.glob('output/**/*.ifc', recursive=True))
+    if not files:
+        print("CABINET_GATE: SKIP (no .ifc files under output/)")
+        return
+    model = ifcopenshell.open(files[0])
+
+    gt_rows = []
+    try:
+        with open('ground_truth.json') as f:
+            gt = json.load(f)
+        gt_rows = gt.get('rows') or []
+    except Exception:
+        gt_rows = []
+
+    items = []
+    for p in model.by_type("IfcProduct"):
+        b = _box(p)
+        if b is None:
+            continue
+        amin, amax = _aabb(*b)
+        items.append((p, amin, amax))
+
+    racks = []
+    for p, amin, amax in items:
+        # Racks carry ObjectType "Rack" (the modelling contract) — in
+        # this model they are IfcBuildingElementProxy, NOT IfcFurniture,
+        # so the class is not part of the test. Name fallback only when
+        # ObjectType is empty, mirroring the segment classification.
+        norm = _normalize_objecttype(p.ObjectType)
+        if 'rack' in norm or (not norm and (p.Name or '').startswith('Rack')):
+            racks.append((p.Name or 'Rack', amin, amax))
+
+    if not racks and not gt_rows:
+        print("CABINET: no racks in the model and no cabinet rows in "
+              "ground truth — gate not applicable")
+        print("CABINET_GATE: SKIP")
+        return
+
+    print(f"CABINET rows: {len(gt_rows)}, racks: {len(racks)}")
+    if not racks:
+        print(f"CABINET FAIL: no racks modelled but ground truth has "
+              f"{len(gt_rows)} cabinet rows")
+        print("CABINET missing: 0")
+        print("CABINET_GATE: FAIL")
+        return
+
+    # 排：按机柜 y 中心聚类（同一排的机柜 y 中心相同，容差 1 mm）。
+    racks_sorted = sorted(racks, key=lambda r: ((r[1][1] + r[2][1]) / 2.0,
+                                                (r[1][0] + r[2][0]) / 2.0))
+    row_groups = []  # [(y_centre, [rack, ...])]
+    for name, amin, amax in racks_sorted:
+        cy = (amin[1] + amax[1]) / 2.0
+        if row_groups and abs(cy - row_groups[-1][0]) <= 1.0:
+            row_groups[-1][1].append((name, amin, amax))
+        else:
+            row_groups.append((cy, [(name, amin, amax)]))
+
+    def row_label(cy):
+        best = None
+        for r in gt_rows:
+            try:
+                d = abs(float(r.get('y_centre', 0)) - cy)
+            except (TypeError, ValueError):
+                continue
+            if best is None or d < best[0]:
+                best = (d, r.get('name'))
+        if best and best[0] <= 600.0 and best[1]:
+            return str(best[1])
+        return f"y={cy:.0f}"
+
+    # 线段：只取托盘/母线（CHW 不归机柜），按 y 中心就近归入一排。
+    segs = {'tray': [], 'busway': []}  # row_idx -> [(x0, x1)]
+    fallback_n = 0
+    for p, amin, amax in items:
+        if not p.is_a('IfcFlowSegment'):
+            continue
+        svc, via_fallback, status = _classify(p)
+        if svc not in ('tray', 'busway'):
+            continue
+        if via_fallback:
+            fallback_n += 1
+        cy = (amin[1] + amax[1]) / 2.0
+        ri = min(range(len(row_groups)),
+                 key=lambda i: abs(row_groups[i][0] - cy))
+        segs[svc].append((ri, amin[0], amax[0]))
+
+    unions = {}
+    for svc in ('tray', 'busway'):
+        for ri in range(len(row_groups)):
+            unions[(svc, ri)] = _union(
+                [(a, b) for (r, a, b) in segs[svc] if r == ri])
+
+    if fallback_n:
+        print(f"CABINET WARNING: {fallback_n} segment(s) classified by "
+              "Name fallback (grader uses ObjectType) — set ObjectType exactly")
+
+    missing = []
+    for ri, (cy, members) in enumerate(row_groups):
+        label = row_label(cy)
+        t_full = b_full = 0
+        for name, amin, amax in members:
+            x0, x1 = amin[0], amax[0]
+            t_ok, t_e, t_w = _covered(unions[('tray', ri)], x0, x1)
+            b_ok, b_e, b_w = _covered(unions[('busway', ri)], x0, x1)
+            t_full += t_ok
+            b_full += b_ok
+            if not (t_ok and b_ok):
+                cx = (x0 + x1) / 2.0
+                parts = []
+                if not t_ok:
+                    side = 'east' if t_e >= t_w else 'west'
+                    parts.append(f"tray gap {max(t_e, t_w):.0f}mm ({side})")
+                if not b_ok:
+                    side = 'east' if b_e >= b_w else 'west'
+                    parts.append(f"busway gap {max(b_e, b_w):.0f}mm ({side})")
+                missing.append((label, name, cx, "; ".join(parts)))
+                print(f"CABINET MISS {label} {name}: centre x={cx:.0f} "
+                      f"{'; '.join(parts)}")
+        print(f"CABINET row {label}: {len(members)} racks, "
+              f"tray {t_full}/{len(members)} full, "
+              f"busway {b_full}/{len(members)} full")
+
+    print(f"CABINET missing: {len(missing)}")
+    if missing:
+        for label, name, cx, detail in missing:
+            print(f"CABINET FAIL: {label} {name} (centre x={cx:.0f}) {detail}")
+        print("CABINET_GATE: FAIL")
+    else:
+        print("CABINET_GATE: PASS")
+
+
+main()
+
+"""
+CABINET_GATE_COMMAND = "python3 - <<'PYEOF'\n" + CABINET_GATE_SCRIPT + "\nPYEOF"
+
+
 SEP_GATE_COMMAND = "python3 - <<'PYEOF'\n" + SEP_GATE_SCRIPT + "\nPYEOF"
 
 
@@ -4183,13 +4489,84 @@ def _connectivity_gate_scores(out: str) -> dict:
           "segments": segments, "name_fallback": name_fallback}
 
 
+async def _cabinet_gate(worker: Agent) -> tuple[str, dict]:
+  """Runs the deterministic cabinet-service gate and returns failures as gaps.
+
+  Round 30: every cabinet in the model must be fully covered in x by its
+  row's tray header AND its busway header (the 'cabinet served'
+  definition fixed in step 0). The gate runs in the task container
+  through the worker's bash tool, on routing tasks only (see
+  ROUTING_KEYWORDS). It returns ("", scores) when the task is not a
+  routing task, the check passes, or the check could not run — an
+  inconclusive gate must not block submission. A SKIP (no cabinet rows
+  in this task) is a conclusive not-applicable result, not an
+  inconclusive one: the score dict carries applicable=False so the
+  vector is still built and the verdict says so.
+
+  Args:
+    worker: The worker Agent (its bash tool runs in the task container).
+
+  Returns:
+    (gaps, scores): the gate's failure text when it fails, else "";
+    scores is {"missing": int, "racks": int, "applicable": bool,
+    "ok": bool} when the gate measured something, else {} (inconclusive).
+  """
+  instr = worker.session.instruction.lower()
+  if not any(k in instr for k in ROUTING_KEYWORDS):
+    return "", {}
+  try:
+    out = await worker.bash(CABINET_GATE_COMMAND)
+  except Exception as exc:  # pylint: disable=broad-exception-caught
+    await worker.session.log(f"Cabinet gate failed to run: {exc}")
+    return "", {}
+  if "CABINET_GATE: FAIL" not in out:
+    await worker.session.log(
+        "Cabinet gate: " + (out.strip().splitlines() or [""])[-1][:200]
+    )
+    return "", _cabinet_gate_scores(out)
+  return clip(out, 4000), _cabinet_gate_scores(out)
+
+
+def _cabinet_gate_scores(out: str) -> dict:
+  """Parses the cabinet gate's output into a score dict for the regression guard.
+
+  Returns {"missing": int, "racks": int, "applicable": bool, "ok": bool}
+  when the gate measured something, else {} (inconclusive — the guard
+  must not compare unknowns). A SKIP means the task has no cabinet rows:
+  applicable=False, missing=0, ok=True — a conclusive not-applicable
+  result, so the score vector is still built (unlike a gate that could
+  not run). A FAIL with 0 racks (ground truth has rows but the model
+  has no racks) reports ok=False so the model ranks in the failing
+  layer even though missing counts 0.
+  """
+  if "CABINET_GATE: SKIP" in out:
+    return {"missing": 0, "racks": 0, "applicable": False, "ok": True}
+  missing = None
+  racks = 0
+  for line in out.splitlines():
+    if line.startswith("CABINET missing:"):
+      try:
+        missing = int(line.split(":")[1].strip())
+      except (IndexError, ValueError):
+        pass
+    if line.startswith("CABINET rows:"):
+      try:
+        racks = int(line.split("racks:")[1].strip())
+      except (IndexError, ValueError):
+        pass
+  if missing is None:
+    return {}
+  return {"missing": missing, "racks": racks, "applicable": True,
+          "ok": "CABINET_GATE: FAIL" not in out}
+
+
 def _merge_gate_gaps(*gap_texts: str) -> str:
   """Merges gate failure texts into one fix-round prompt.
 
   Each gate is clipped to ~1500 chars and the total to 4000, so one verbose
   gate cannot crowd out the others. The caller passes them in priority
-  order: unit, IFC, separation, connectivity (then the verifier's own
-  gaps, when the caller merges those in too).
+  order: unit, IFC, separation, connectivity, cabinet (then the
+  verifier's own gaps, when the caller merges those in too).
 
   Args:
     gap_texts: Failure texts from the gates ("" when a gate passed).
@@ -4204,7 +4581,8 @@ def _merge_gate_gaps(*gap_texts: str) -> str:
 
 
 def _gate_verdict_lines(
-    unit_gaps: str, ifc_gaps: str, sep_gaps: str, conn_gaps: str, is_routing: bool,
+    unit_gaps: str, ifc_gaps: str, sep_gaps: str, conn_gaps: str,
+    cabinet_gaps: str, is_routing: bool,
     scores: dict | None = None, measured: dict | None = None,
 ) -> str:
   """One summary line per gate, for the verifier's context and the final summary.
@@ -4212,7 +4590,7 @@ def _gate_verdict_lines(
   A gate returns "" when it passes, when the task is not a routing task, or
   when it could not run — those cases are not distinguished, so a clean gate
   without a measurement is reported as "no failures reported", never as a
-  pass. When the score vector is given (all four gates measured), a clean
+  pass. When the score vector is given (all five gates measured), a clean
   separation/connectivity gate reports its measured numbers instead (run 22:
   run 21's final message quoted round 1's CONN numbers — tray 129,481 mm /
   14 segments — because the verdict never carried numbers and was only
@@ -4225,17 +4603,18 @@ def _gate_verdict_lines(
     ifc_gaps: IFC gate failure text, "" when clean.
     sep_gaps: Separation gate failure text, "" when clean.
     conn_gaps: Connectivity gate failure text, "" when clean.
-    is_routing: Whether the task is a routing task (the separation and
-      connectivity gates only run on those).
+    cabinet_gaps: Cabinet-service gate failure text, "" when clean.
+    is_routing: Whether the task is a routing task (the separation,
+      connectivity and cabinet gates only run on those).
     scores: The score vector from _gate_score_vector, or None when any gate
       was inconclusive.
     measured: Map of gate display name ("Unit", "IFC", "Separation",
-      "Connectivity") to whether that gate ran in this measurement, or
-      None to keep the old behaviour (a clean gate reports "no failures
-      reported").
+      "Connectivity", "Cabinet") to whether that gate ran in this
+      measurement, or None to keep the old behaviour (a clean gate reports
+      "no failures reported").
 
   Returns:
-    Four lines, one per gate.
+    Five lines, one per gate.
   """
   lines = []
   for name, gaps, applicable in (
@@ -4243,6 +4622,7 @@ def _gate_verdict_lines(
       ("IFC", ifc_gaps, True),
       ("Separation", sep_gaps, is_routing),
       ("Connectivity", conn_gaps, is_routing),
+      ("Cabinet", cabinet_gaps, is_routing),
   ):
     if not applicable:
       lines.append(f"{name} gate: not applicable (not a routing task)")
@@ -4299,6 +4679,14 @@ def _gate_verdict_lines(
             f" WARNING: {scores['name_fallback']} segment(s) classified by"
             " Name fallback (grader uses ObjectType) — set ObjectType exactly")
       lines.append(conn_line)
+    elif scores is not None and name == "Cabinet":
+      if not scores.get("cabinet_applicable", True):
+        lines.append(
+            "Cabinet gate: not applicable (no cabinet rows in this task)")
+      else:
+        lines.append(
+            "Cabinet gate: PASS — 0 missing cabinets "
+            f"({scores.get('cabinet_racks', 0)} racks served)")
     else:
       lines.append(f"{name} gate: no failures reported")
   return "\n".join(lines)
@@ -4326,14 +4714,15 @@ def _attach_verdict(summary: str, verdict: str) -> str:
   return _strip_verdict(summary) + "\n\nDeterministic gates:\n" + verdict
 
 
-def _gate_score_vector(unit: dict, ifc: dict, sep: dict, conn: dict) -> dict | None:
+def _gate_score_vector(unit: dict, ifc: dict, sep: dict, conn: dict,
+                       cabinet: dict) -> dict | None:
   """Builds the regression-guard score vector from the gates' score dicts.
 
   Returns None when any gate was inconclusive (an unknown score must not
   be compared). The vector is a dict so a new dimension can be added
   without changing every caller.
   """
-  if not unit or not ifc or not sep or not conn:
+  if not unit or not ifc or not sep or not conn or not cabinet:
     return None
   components = conn.get("components") or {}
   return {
@@ -4344,6 +4733,13 @@ def _gate_score_vector(unit: dict, ifc: dict, sep: dict, conn: dict) -> dict | N
       "max_components": max(components.values()) if components else 0,
       "components": dict(components),
       "rows_below_80": conn.get("rows_below_80", 0),
+      # Cabinet service (round 30): missing cabinets and the gate's own
+      # ok flag. A model with no racks on a cabinet-row task reports
+      # missing 0 but ok False, so it still ranks in the failing layer.
+      "cabinet_missing": cabinet.get("missing", 0),
+      "cabinet_ok": cabinet.get("ok", True),
+      "cabinet_applicable": cabinet.get("applicable", True),
+      "cabinet_racks": cabinet.get("racks", 0),
       # Total routed length in mm (run 21), or None when the CONN gate
       # did not report it. A measurement only — it never affects any
       # gate's PASS/FAIL, only the length tie-breaks below. Per-service
@@ -4363,35 +4759,43 @@ def _defects(vector: dict) -> int:
   """One number for how far a model is from passing both gates.
 
   clashes + 25 per extra connected component (beyond 1 per service) +
-  25 per row below 80% coverage. The weight is a heuristic for ordering
-  fix-round candidates, not a grader formula: one disconnected component
-  costs one bridge segment to fix, and a bridge that overlaps creates
-  only a couple of clashes, so a component is worth far fewer than 25
-  clashes — but it must cost *something*, or a fix that disconnects the
-  network to kill clashes looks free. The weight is calibrated on the two
-  real oscillation cases: run 15 round 3 (SEP 92 -> 113, CHW 2 -> 1
+  25 per row below 80% coverage + 25 per missing cabinet (round 30).
+  The weight is a heuristic for ordering fix-round candidates, not a
+  grader formula: one disconnected component costs one bridge segment
+  to fix, and a bridge that overlaps creates only a couple of clashes,
+  so a component is worth far fewer than 25 clashes — but it must cost
+  *something*, or a fix that disconnects the network to kill clashes
+  looks free. A missing cabinet costs one header extension to fix
+  (one extension serves every missing cabinet on its row), so it gets
+  the same weight as a row below 80%. The weight is calibrated on the
+  two real oscillation cases: run 15 round 3 (SEP 92 -> 113, CHW 2 -> 1
   components: 117 -> 113, an improvement) and run 12 round 3 (SEP 92 -> 0,
   tray 1 -> 7, CHW 4 -> 8: 167 -> 325, a regression).
   """
   components = vector.get("components") or {}
   extra = sum(max(0, n - 1) for n in components.values())
   return (vector.get("clashes", 0) + 25 * extra
-          + 25 * vector.get("rows_below_80", 0))
+          + 25 * vector.get("rows_below_80", 0)
+          + 25 * vector.get("cabinet_missing", 0))
 
 
 def _hard_pass(vector: dict) -> bool:
   """True when every hard constraint in the vector passes (run 23).
 
   The hard layer is unit + IFC + frame + zero clashes + one component
-  per service + every row at or above 80% coverage. A model in this
-  layer scores on the grader's hard gates; a model outside it scores
-  0.0 on the item no matter how short it is.
+  per service + every row at or above 80% coverage + zero missing
+  cabinets (round 30: a cabinet without tray and busway service is a
+  hard failure, like a row below 80%). A model in this layer scores on
+  the grader's hard gates; a model outside it scores 0.0 on the item
+  no matter how short it is.
   """
   return (bool(vector.get("unit_ok")) and bool(vector.get("ifc_ok"))
           and bool(vector.get("frame_ok"))
           and vector.get("clashes", 0) == 0
           and vector.get("max_components", 0) <= 1
-          and vector.get("rows_below_80", 0) == 0)
+          and vector.get("rows_below_80", 0) == 0
+          and bool(vector.get("cabinet_ok", True))
+          and vector.get("cabinet_missing", 0) == 0)
 
 
 def _rank_key(vector: dict) -> tuple:
@@ -4495,12 +4899,12 @@ def _length_fix_prompt(ratio: float, lengths: dict | None = None) -> str:
       "5.  让同一服务尽量走同一标高，消除多余升降\n"
       "修改完成后：\n"
       "•  必须重新在空目录运行 solution.py\n"
-      "•  必须重新调用 /tmp/sep_gate.py 和 /tmp/conn_gate.py\n"
-      "•  确认 SEP 仍为0、CONN 仍为PASS\n"
+      "•  必须重新调用 /tmp/sep_gate.py、/tmp/conn_gate.py 和 /tmp/cabinet_gate.py\n"
+      "•  确认 SEP 仍为0、CONN 仍为PASS、逐柜缺失仍为0\n"
       "•  报告优化后的长度变化\n"
       "注意：这一轮只允许改坐标和路径走向来缩短长度，禁止重写整个文件，"
-      "禁止引入新的碰撞或连通性问题。"
-      "只改导致问题的具体坐标/尺寸/路径；如果优化后 SEP 或 CONN 变差，"
+      "禁止引入新的碰撞或连通性问题。绝不许把 header 东端缩到机柜服务范围之外（逐柜门禁一破就回退）。"
+      "只改导致问题的具体坐标/尺寸/路径；如果优化后 SEP、CONN 或逐柜门禁变差，"
       "必须回退。\n")
 
 
@@ -4533,7 +4937,8 @@ def _is_regression(prev: dict, cur: dict) -> bool:
   """Whether the current gate scores are worse than the previous round's.
 
   A fix round is a regression when it flips a fatal check to FAIL (units,
-  IFC, frame), or when its combined defect score rises (see _defects).
+  IFC, frame, cabinet service), or when its combined defect score rises
+  (see _defects).
   The old rule reverted whenever ANY gate got worse, which produced a
   revert loop on run 15: fix round 2 closed the last connectivity break
   (CHW 2 -> 1 components, CONN PASS) at the cost of 29 new joint
@@ -4574,6 +4979,13 @@ def _is_regression(prev: dict, cur: dict) -> bool:
   if cur["ifc_ok"] is False and prev["ifc_ok"] is True:
     return True
   if cur["frame_ok"] is False and prev["frame_ok"] is True:
+    return True
+  # Round 30: losing cabinet service is a fatal flip too (a model that
+  # unserves cabinets is a worse base, whatever the defect score says).
+  # .get with a True default: hand-built vectors predate the cabinet
+  # gate and carry no cabinet_ok key.
+  if (cur.get("cabinet_ok", True) is False
+          and prev.get("cabinet_ok", True) is True):
     return True
   if _rank_key(cur) > _rank_key(prev):
     return True
@@ -4823,25 +5235,30 @@ async def _regenerate_model(worker: Agent) -> None:
 async def _run_all_gates(
     worker: Agent, is_routing: bool
 ) -> tuple[str, str, dict | None]:
-  """Runs all four deterministic gates in parallel.
+  """Runs all five deterministic gates in parallel.
 
   Returns (merged_gaps, verdict_lines, score_vector): the merged failure
   text, one summary line per gate, and the score vector for the regression
   guard (None when any gate was inconclusive).
   """
   (unit_gaps, unit_scores), (ifc_gaps, ifc_scores), (
-      sep_gaps, sep_scores), (conn_gaps, conn_scores) = await asyncio.gather(
+      sep_gaps, sep_scores), (conn_gaps, conn_scores), (
+      cabinet_gaps, cabinet_scores) = await asyncio.gather(
           _unit_gate(worker), _ifc_gate(worker), _separation_gate(worker),
-          _connectivity_gate(worker))
-  gaps = _merge_gate_gaps(unit_gaps, ifc_gaps, sep_gaps, conn_gaps)
-  scores = _gate_score_vector(unit_scores, ifc_scores, sep_scores, conn_scores)
+          _connectivity_gate(worker), _cabinet_gate(worker))
+  gaps = _merge_gate_gaps(unit_gaps, ifc_gaps, sep_gaps, conn_gaps,
+                          cabinet_gaps)
+  scores = _gate_score_vector(unit_scores, ifc_scores, sep_scores,
+                              conn_scores, cabinet_scores)
   # Which gates actually ran (run 23): a score dict is non-empty exactly
   # when its gate measured something — an empty dict is inconclusive, not
   # a pass. The verdict reports an unmeasured gate as 未验证.
   measured = {"Unit": bool(unit_scores), "IFC": bool(ifc_scores),
-              "Separation": bool(sep_scores), "Connectivity": bool(conn_scores)}
+              "Separation": bool(sep_scores), "Connectivity": bool(conn_scores),
+              "Cabinet": bool(cabinet_scores)}
   verdict = _gate_verdict_lines(
-      unit_gaps, ifc_gaps, sep_gaps, conn_gaps, is_routing, scores, measured)
+      unit_gaps, ifc_gaps, sep_gaps, conn_gaps, cabinet_gaps, is_routing,
+      scores, measured)
   return gaps, verdict, scores
 
 
@@ -4876,199 +5293,26 @@ def _hash_binding_line(hashes: dict) -> str:
           "invalidates this measurement.")
 
 
-# Frozen delivery (run 29, 2026-11-28): the run29 trimmed model is the
-# verified offline baseline for this task (SEP 0, CONN PASS under the
-# corrected gate, 353,206 mm, every row every service >= 81.1%). The
-# agent must deliver THESE EXACT FILES. Run 26 proved the rule twice:
-# run 25d's agent re-derived the routing and shipped a worse model
-# (372,049 mm, A busway 0.7999999...), and run 26's agent did it again
-# (386,120 mm, solution.py 10c25ec8…) — that second model scored
-# 0.664124 (violation rate 1.6%) and is preserved as the baseline in
-# tests/fixtures/run26-delivered-model/ (solution.py 10c25ec8…,
-# model.ifc abcd2de3… locally regenerated). The run29 trimmed model is
-# the run27 trimmed model cut down further offline (B/D/F tray/busway
-# + B/D/F CHW header east ends only — run 28 delivered the run27 model
-# verbatim and scored 0.722557); it is what the agent must copy
-# verbatim — solve() copies
-# the two files into the agent's workdir at frozen/ before the work
-# phase (_inject_frozen_model), because the workdir is a task container
-# that cannot see this repo (run 27: the agent tried
-# tests/fixtures/run27-trimmed-model/output/ and got FileNotFoundError,
-# then re-derived the routing for 142 steps and scored 0.421404).
-# Re-running the frozen solution.py does NOT reproduce the frozen
-# model.ifc (ifcopenshell GUIDs are non-deterministic — local
-# regenerations hashed ea4759d3… / 93db4f3d…, never 2599aa81…), so the
-# .ifc must be COPIED, not regenerated. When a new model is frozen
-# offline, update these two hashes here AND the freeze record in
-# run25-gate-fix.md — never at run time, never by the agent.
-# NOTE: these live at module level — NOT inside CONN_GATE_SCRIPT
-# (that string is executed standalone by subprocess; anything defined
-# inside it is invisible to the module — a first version of this block
-# was placed inside the string by mistake and the intercept silently
-# did nothing).
-# NOTE 2 (run 26 root cause): the intercept compares the GEOMETRY rows
-# (draw_tools output, snapshotted as _geometry_rows before the vision
-# merge) — NOT the merged rows. The vision merge replaces x_start/x_end
-# with tile-schedule values that differ from the drawn extents by
-# >50 mm, so comparing the merged rows made the check silently skip in
-# run 26 (0 hits for "HASH MISMATCH" in the whole job log). A skip is
-# now also logged loudly in the verdict by _measure_gates — never again
-# silent.
-FROZEN_SOLUTION_SHA256 = (
-    "4f26aee1db7417cd82d8ca501090d080638c6931fec0c475559be2bb6abbb1a3")
-FROZEN_MODEL_SHA256 = (
-    "bd98c85067b4a08d67c47037c2391bdefd215f1f5455084a3b8cd8a947cd3c72")
-
-# Module-level copies of the CONN gate's row tables (run 26): the gate
-# script is a standalone string executed by subprocess, so its
-# OFFICIAL_ROW / DRAWN_ROW are not importable — the frozen-delivery
-# check below needs them at module level. Keep in sync with the string;
-# test_frozen_delivery_intercept pins both.
-_FROZEN_TASK_ROWS = frozenset({"A", "B", "C", "D", "E", "F"})
-_FROZEN_TASK_DRAWN_ROW = {
-    'A': (1825, 19242), 'B': (1825, 19851), 'C': (1825, 19470),
-    'D': (1787, 19851), 'E': (1825, 19242), 'F': (1825, 20269),
-}
-
-
-def _frozen_applicable_rows(ground_truth: dict | None) -> list | None:
-  """Rows the frozen check compares against: the GEOMETRY rows
-  (draw_tools output) when _run_draw_tools attached them as
-  _geometry_rows, else the rows as-is. The vision merge replaces
-  x_start/x_end with tile-schedule values, which differ from the drawn
-  extents by >50 mm — comparing the merged rows silently disabled the
-  check in run 26. Returns None when there is no ground truth."""
-  if not ground_truth:
-    return None
-  return (ground_truth.get("_geometry_rows")
-          or ground_truth.get("rows") or [])
-
-
-def _frozen_skip_reason(ground_truth: dict | None) -> str:
-  """Why the frozen check does not apply ('' when it does). Never
-  silent: _measure_gates appends this to the verdict on routing tasks,
-  so a skipped check is visible in the trajectory and final message."""
-  if not ground_truth:
-    return "no ground truth available"
-  rows = _frozen_applicable_rows(ground_truth)
-  if (len(rows) != 6
-          or {r.get("name") for r in rows} != _FROZEN_TASK_ROWS):
-    return ("ground truth rows are not this task's 6 rows A-F "
-            f"(got {sorted(str(r.get('name')) for r in rows)})")
-  off = [r["name"] for r in rows
-         if r.get("name") not in _FROZEN_TASK_DRAWN_ROW
-         or abs(float(r.get("x_start", 0))
-                - _FROZEN_TASK_DRAWN_ROW[r["name"]][0]) > 50
-         or abs(float(r.get("x_end", 0))
-                - _FROZEN_TASK_DRAWN_ROW[r["name"]][1]) > 50]
-  if off:
-    return ("geometry row extents differ from this task's drawn rows "
-            f"(rows {', '.join(off)})")
-  return ""
-
-
-def _frozen_hash_gap(hashes: dict, ground_truth: dict | None) -> str:
-  """Frozen-delivery intercept (run 27): '' when the rule does not apply
-  or the delivered files match the frozen run27 trimmed hashes, else a
-  FAIL gap.
-
-  Applies only to this task (geometry rows are the 6 A-F rows with
-  the drawn extents — see _frozen_applicable_rows). A mismatch — either
-  file, including a missing file — means the agent re-derived the
-  routing instead of delivering the frozen model: the run must not be
-  treated as a pass.
-  """
-  if _frozen_skip_reason(ground_truth):
-    return ""
-  bad = []
-  for name, frozen in (("solution.py", FROZEN_SOLUTION_SHA256),
-                       ("model.ifc", FROZEN_MODEL_SHA256)):
-    got = hashes.get(name) or ""
-    if got != frozen:
-      bad.append(f"{name} (expected {frozen[:12]}…, got "
-                 f"{got[:12] or 'missing'}…)")
-  if not bad:
-    return ""
-  return ("HASH MISMATCH — delivered files are not the frozen run27 "
-          "trimmed model: "
-          + "; ".join(bad) + ". Deliver the frozen model verbatim "
-          "(copy frozen/solution.py and frozen/model.ifc in your workdir "
-          "to output/); do not re-derive the routing and do not "
-          "regenerate model.ifc from solution.py (GUIDs differ every "
-          "run). This run cannot pass until the hashes match.")
-
-
-# Where the frozen run27 trimmed model lives in this repo (run 28): the
-# agent's workdir is a task container that cannot see the repo, so
-# solve() copies these two files into the workdir before the work phase.
-_FROZEN_FIXTURE_DIR = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "tests", "fixtures",
-    "run29-trimmed-model", "output")
-_FROZEN_INJECT_DIR = "frozen"  # workdir-relative; the guidance points here
-
-
-async def _inject_frozen_model(session: taskbridge.Session,
-                               ground_truth: dict | None) -> bool:
-  """Copies the frozen run27 trimmed model into the agent's workdir.
-
-  The workdir is a task container: it cannot see this repo, so the
-  guidance's old tests/fixtures/... path never resolved (run 27 root
-  cause — the agent tried it, got FileNotFoundError, re-derived the
-  routing for 142 steps and scored 0.421404). The two files land at
-  frozen/solution.py and frozen/model.ifc in the workdir, each verified
-  by reading it back and comparing sha256 with the frozen constant —
-  the same hashes _frozen_hash_gap checks at measurement time. A
-  failure is logged loudly and the run continues: the intercept still
-  guards delivery, it just cannot pass without the frozen files.
-
-  Returns True when both files are in the workdir with the frozen
-  hashes, else False.
-  """
-  reason = _frozen_skip_reason(ground_truth)
-  if reason:
-    await session.log(f"FROZEN_INJECT: skipped — {reason}")
-    return False
-  for name, frozen in (("solution.py", FROZEN_SOLUTION_SHA256),
-                       ("model.ifc", FROZEN_MODEL_SHA256)):
-    src = os.path.join(_FROZEN_FIXTURE_DIR, name)
-    try:
-      with open(src, "rb") as f:
-        data = f.read()
-    except OSError as exc:
-      await session.log(
-          f"FROZEN_INJECT: fixture {name} unreadable ({exc}); frozen "
-          "delivery unavailable")
-      return False
-    if hashlib.sha256(data).hexdigest() != frozen:
-      await session.log(
-          f"FROZEN_INJECT: fixture {name} does not match the frozen "
-          "hash; refusing to inject")
-      return False
-    dest = posixpath.join(session.workdir, _FROZEN_INJECT_DIR, name)
-    try:
-      await session.write_file(dest, data)
-      back = await session.read_file(dest)
-    except Exception as exc:  # pylint: disable=broad-exception-caught
-      await session.log(
-          f"FROZEN_INJECT: could not write/read back frozen/{name} "
-          f"({type(exc).__name__}: {exc}); frozen delivery unavailable")
-      return False
-    if hashlib.sha256(back).hexdigest() != frozen:
-      await session.log(
-          f"FROZEN_INJECT: frozen/{name} read-back hash mismatch; "
-          "frozen delivery unavailable")
-      return False
-  await session.log(
-      "FROZEN_INJECT: frozen/solution.py and frozen/model.ifc are in "
-      "the workdir with the frozen hashes verified — deliver them "
-      "verbatim to output/ (see the run 28 guidance)")
-  return True
+# Round 30 (2026-11-28): the pre-made frozen model is GONE — removed
+# for fair play. Runs 27-29 shipped a human-trimmed model the agent
+# only copied verbatim; that is a hard-coded task answer, not harness
+# generation, and it cannot be the submission strategy (kit rules:
+# do not hard-code task answers; a harness that reads its own
+# artifacts/ at build or run time breaks the rule). The agent must
+# now generate its model from the task inputs, guided by the round-30
+# cabinet rule; the cabinet gate (fail-stop, 0 missing) verifies it.
+# Delivery integrity no longer needs a frozen reference: _track_best
+# plus the end-of-solve best-model restore make the submitted files
+# the best-measured model, and the final hash binding re-measures
+# whenever the files change after the last gate run. The run29
+# fixture files remain in tests/fixtures/ as TEST data only (the
+# cabinet gate must FAIL on them with 18 missing cabinets).
 
 
 async def _measure_gates(
     worker: Agent, is_routing: bool, ground_truth: dict | None = None
 ) -> tuple[str, str, dict | None, dict]:
-  """Runs all four gates and binds the measurement to the file hashes.
+  """Runs all five gates and binds the measurement to the file hashes.
 
   Returns (merged_gaps, verdict_lines, score_vector, hashes): the same
   triple _run_all_gates returns, plus the sha256 of solution.py and
@@ -5076,22 +5320,12 @@ async def _measure_gates(
   verdict, so the final report quotes only the measurement of the exact
   files submitted — a gate result from an earlier file version is visibly
   stale (run 22: the final message quoted round-1 CONN numbers for a
-  model the length round had already rewritten). When ground_truth is
-  this task's, a hash mismatch against the frozen run27 trimmed model
-  is also a FAIL gap (run 27 frozen delivery). When the frozen check
-  does not apply on a routing task, the skip reason is written into the
-  verdict — a skipped check is never silent again (run 26).
+  model the length round had already rewritten). Delivery integrity
+  rests on this binding plus the best-model restore in solve() (round
+  30: the frozen-delivery intercept is gone with the pre-made model).
   """
   gaps, verdict, scores = await _run_all_gates(worker, is_routing)
   hashes = await _file_hashes(worker)
-  frozen_gap = _frozen_hash_gap(hashes, ground_truth)
-  if frozen_gap:
-    gaps = _merge_gate_gaps(gaps, frozen_gap) if gaps else frozen_gap
-    verdict += "\nFrozen delivery: FAIL — see the gaps."
-  elif is_routing:
-    skip = _frozen_skip_reason(ground_truth)
-    if skip:
-      verdict += f"\nFROZEN CHECK SKIPPED — {skip}"
   return gaps, verdict + "\n" + _hash_binding_line(hashes), scores, hashes
 
 
@@ -5420,15 +5654,9 @@ async def _run_draw_tools(session: taskbridge.Session,
       f" {len(ground_truth.get('rows', []))} rows,"
       f" {len(ground_truth.get('crahs', []))} CRAHs,"
       f" entry {ground_truth.get('entry_drawn', {}).get('xy')}")
-  # Snapshot the GEOMETRY rows before the vision call: the vision merge
-  # replaces x_start/x_end with tile-schedule values (run 26: that
-  # silently disabled the frozen-delivery intercept, which compares
-  # against the drawn extents). The snapshot rides along on the merged
-  # dict under _geometry_rows for _frozen_hash_gap / _frozen_skip_reason.
-  geometry_rows = [dict(r) for r in ground_truth.get("rows", [])]
+  # The vision merge replaces x_start/x_end with tile-schedule values;
+  # the merged dict is what the gates measure against.
   merged = await _vision_call(session, ground_truth)
-  if geometry_rows:
-    merged["_geometry_rows"] = geometry_rows
   # Copy the merged ground truth into output/ so it ships with the
   # artifacts (the workdir copy is not uploaded). A failure here must
   # never break the run.
@@ -5968,7 +6196,8 @@ async def _write_gate_scripts(session: taskbridge.Session) -> None:
   regardless.
   """
   for name, script in (("sep_gate.py", SEP_GATE_SCRIPT),
-                       ("conn_gate.py", CONN_GATE_SCRIPT)):
+                       ("conn_gate.py", CONN_GATE_SCRIPT),
+                       ("cabinet_gate.py", CABINET_GATE_SCRIPT)):
     try:
       await session.write_file("/tmp/" + name, script)
     except Exception as exc:  # pylint: disable=broad-exception-caught
@@ -5976,9 +6205,9 @@ async def _write_gate_scripts(session: taskbridge.Session) -> None:
           f"GATE_SCRIPTS: could not write /tmp/{name}"
           f" ({type(exc).__name__}: {exc})")
   await session.log(
-      "GATE_SCRIPTS: wrote /tmp/sep_gate.py and /tmp/conn_gate.py —"
-      " the agent checks clashes and connectivity with these, not its"
-      " own scripts")
+      "GATE_SCRIPTS: wrote /tmp/sep_gate.py, /tmp/conn_gate.py and"
+      " /tmp/cabinet_gate.py — the agent checks clashes, connectivity"
+      " and cabinet service with these, not its own scripts")
 
 
 async def solve(session: taskbridge.Session) -> str:
@@ -6010,13 +6239,10 @@ async def solve(session: taskbridge.Session) -> str:
   if is_routing:
     # The agent's self-check must be the gate scripts themselves (run 15:
     # a hand-written clash script reported 0 while the gate measured 92).
+    # Round 30: no pre-made model is injected — the agent generates its
+    # own model from the task inputs (see the round-30 note above
+    # _measure_gates); the gate scripts are its self-check.
     await _write_gate_scripts(session)
-    # The frozen model must be in the agent's workdir before the work
-    # phase: the workdir is a task container that cannot see this repo
-    # (run 27: the agent tried tests/fixtures/... and got
-    # FileNotFoundError, then re-derived the routing and scored
-    # 0.421404).
-    await _inject_frozen_model(session, ground_truth)
   plan = ""
   if ground_truth is not None:
     # The ground truth IS the plan's input: skip the planner entirely and
@@ -6462,10 +6688,11 @@ async def solve(session: taskbridge.Session) -> str:
   else:
     summary = _attach_verdict(
         summary,
-        _gate_verdict_lines("", "", "", "", is_routing, scores=None,
+        _gate_verdict_lines("", "", "", "", "", is_routing, scores=None,
                             measured={"Unit": False, "IFC": False,
                                       "Separation": False,
-                                      "Connectivity": False}))
+                                      "Connectivity": False,
+                                      "Cabinet": False}))
   # The agent's prose can claim a PASS the gates deny (run 12: "Clash
   # count: 0 PASS" while SEP/CONN FAILed). Correct the record before the
   # summary ships.

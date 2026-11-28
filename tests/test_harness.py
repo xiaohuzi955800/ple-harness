@@ -122,6 +122,18 @@ class FakeAgent:
   # default (55), so existing solve() tests pass delivery validation; a
   # test can set it to 0 to simulate the run-19 slab-only model.
   segments_result = "SEGMENTS:55"
+  @staticmethod
+  def _cabinet_pass():
+    # Canned cabinet-gate PASS (round 30): 0 missing cabinets on 112
+    # racks — the default canned model is rack-complete.
+    return ("exit code 0\nCABINET rows: 6, racks: 112\n"
+            "CABINET missing: 0\nCABINET_GATE: PASS")
+
+  # Canned cabinet-gate result (round 30): PASS by default, so tests
+  # that are not about cabinets are unaffected; a test can set it to a
+  # failing run (the run-29 model: 18 missing) or to a list consumed
+  # in order across fix rounds.
+  cabinet_result = _cabinet_pass()
   # Canned resume replies: when set, resume() pops one per call instead
   # of inventing "fixed summary (N)". An empty string simulates a fix
   # round killed by an endpoint error (run 16: the fix round died on a
@@ -241,6 +253,18 @@ class FakeAgent:
       # container; the canned count stands in for the run. Never
       # consumes a gate output.
       return FakeAgent.segments_result
+    if "CABINET_GATE" in command:
+      # The cabinet gate (round 30): the canned model is rack-complete
+      # by default, so tests that are not about cabinets never consume
+      # a canned gate output for it — the bash_outputs lists stay
+      # aligned in unit, IFC, SEP, CONN order. A test that must
+      # exercise a cabinet failure sets cabinet_result in reset(); a
+      # list is consumed in order, so a fix round can turn a FAIL into
+      # a PASS across rounds.
+      result = FakeAgent.cabinet_result
+      if isinstance(result, list):
+        return result.pop(0) if result else FakeAgent._cabinet_pass()
+      return result
     if FakeAgent.bash_outputs:
       return FakeAgent.bash_outputs.pop(0)
     return "exit code 0\nIFC_GATE: SKIP (no .ifc files under output/)"
@@ -249,7 +273,8 @@ class FakeAgent:
   def reset(cls, scripts=None, fail_roles=None, bash_outputs=None,
             standalone_result=None, standalone_tail=None,
             resume_texts=None, solution_hashes=None,
-            segments_result=None, file_hashes=None):
+            segments_result=None, file_hashes=None,
+            cabinet_result=None):
     cls.instances = []
     cls.scripts = dict(scripts or {})
     cls.fail_roles = set(fail_roles or ())
@@ -268,6 +293,11 @@ class FakeAgent:
         standalone_tail if standalone_tail is not None else "(no log)")
     cls.segments_result = (
         segments_result if segments_result is not None else "SEGMENTS:55")
+    # Round 30: the canned cabinet-gate result. A test can inject a
+    # failing run (e.g. the run-29 model: 18 missing cabinets).
+    cls.cabinet_result = (
+        cabinet_result if cabinet_result is not None
+        else cls._cabinet_pass())
 
   @classmethod
   def roles(cls):
@@ -323,6 +353,7 @@ async def test_long_task_pass_first_try():
                    "IFC gate: 未验证 — 本次测量未能运行该门禁，不得视为通过\n"
                    "Separation gate: not applicable (not a routing task)\n"
                    "Connectivity gate: not applicable (not a routing task)\n"
+                   "Cabinet gate: not applicable (not a routing task)\n"
                    "Measurement bound to solution.py sha256 aaaaaaaaaaaa… / "
                    "model.ifc sha256 bbbbbbbbbbbb… — any change to either "
                    "file invalidates this measurement."),
@@ -357,6 +388,7 @@ async def test_gaps_then_fix_then_pass():
                    "IFC gate: 未验证 — 本次测量未能运行该门禁，不得视为通过\n"
                    "Separation gate: not applicable (not a routing task)\n"
                    "Connectivity gate: not applicable (not a routing task)\n"
+                   "Cabinet gate: not applicable (not a routing task)\n"
                    "Measurement bound to solution.py sha256 aaaaaaaaaaaa… / "
                    "model.ifc sha256 bbbbbbbbbbbb… — any change to either "
                    "file invalidates this measurement."),
@@ -381,7 +413,8 @@ async def test_short_task_skips_plan_and_verify():
                    "Unit gate: 未验证 — 本次测量未能运行该门禁，不得视为通过\n"
                    "IFC gate: 未验证 — 本次测量未能运行该门禁，不得视为通过\n"
                    "Separation gate: not applicable (not a routing task)\n"
-                   "Connectivity gate: not applicable (not a routing task)"),
+                   "Connectivity gate: not applicable (not a routing task)\n"
+                   "Cabinet gate: not applicable (not a routing task)"),
         repr(result))
 
 
@@ -429,6 +462,7 @@ async def test_verifier_failure():
                    "IFC gate: 未验证 — 本次测量未能运行该门禁，不得视为通过\n"
                    "Separation gate: not applicable (not a routing task)\n"
                    "Connectivity gate: not applicable (not a routing task)\n"
+                   "Cabinet gate: not applicable (not a routing task)\n"
                    "Measurement bound to solution.py sha256 aaaaaaaaaaaa… / "
                    "model.ifc sha256 bbbbbbbbbbbb… — any change to either "
                    "file invalidates this measurement."),
@@ -459,6 +493,7 @@ async def test_max_fix_rounds():
                    "IFC gate: 未验证 — 本次测量未能运行该门禁，不得视为通过\n"
                    "Separation gate: not applicable (not a routing task)\n"
                    "Connectivity gate: not applicable (not a routing task)\n"
+                   "Cabinet gate: not applicable (not a routing task)\n"
                    "Measurement bound to solution.py sha256 aaaaaaaaaaaa… / "
                    "model.ifc sha256 bbbbbbbbbbbb… — any change to either "
                    "file invalidates this measurement."),
@@ -715,13 +750,14 @@ def test_regression_guard():
         serve._is_regression(run15_prev,
                              {**run15_cur, "unit_ok": False}))
   check("inconclusive scores give no vector",
-        serve._gate_score_vector({}, {}, {}, {}) is None)
+        serve._gate_score_vector({}, {}, {}, {}, {}) is None)
   check("score vector built",
         serve._gate_score_vector(
             {"unit_ok": True, "scale": 1.0},
             {"ifc_ok": True, "violations": 0},
             {"clashes": 10, "frame_ok": True, "frame_outside": 0},
-            {"components": {"tray": 5}, "rows_below_80": 2})
+            {"components": {"tray": 5}, "rows_below_80": 2},
+            {"missing": 3, "racks": 112, "applicable": True, "ok": False})
         == {"unit_ok": True, "ifc_ok": True, "frame_ok": True,
             "clashes": 10, "max_components": 5,
             "components": {"tray": 5}, "rows_below_80": 2,
@@ -730,7 +766,23 @@ def test_regression_guard():
             # lines either, so the per-service maps are empty (run 22).
             # No "CONN WARNING:" line either, so no Name fallback (run 22+).
             "length_mm": None, "lengths_mm": {}, "segments": {},
-            "name_fallback": 0})
+            "name_fallback": 0,
+            # Round 30: the cabinet gate measured 3 missing cabinets
+            # (and ok False, so the model ranks in the failing layer).
+            "cabinet_missing": 3, "cabinet_ok": False,
+            "cabinet_applicable": True, "cabinet_racks": 112})
+  # Round 30: missing cabinets are defects (25 each, like a row below
+  # 80%) and flip the hard layer — a fix that unserves cabinets is a
+  # regression even when it cuts clashes.
+  check("missing cabinets up is a regression",
+        serve._is_regression(base, {**base, "cabinet_missing": 5}))
+  check("cabinet_ok flipped to FAIL is a regression",
+        serve._is_regression(base, {**base, "cabinet_ok": False}))
+  check("cabinet defects weigh 25 each",
+        serve._defects({"clashes": 0, "components": {},
+                        "rows_below_80": 0, "cabinet_missing": 18}) == 450,
+        serve._defects({"clashes": 0, "components": {},
+                        "rows_below_80": 0, "cabinet_missing": 18}))
 
 
 async def test_gate_blocks_pass_then_fix():
@@ -1237,13 +1289,16 @@ def test_merge_gate_gaps():
   long = "x" * 5000
   check("total capped near 4000",
         len(serve._merge_gate_gaps(long, long, long)) <= 4100)
-  verdict = serve._gate_verdict_lines("", "IFC FAIL: 3", "", "", True)
+  verdict = serve._gate_verdict_lines("", "IFC FAIL: 3", "", "", "", True)
   check("verdict names the failing gate",
         "IFC gate: FAIL" in verdict and "Separation gate: no failures reported"
         in verdict, verdict)
+  check("verdict has five lines, cabinet last",
+        verdict.count("\n") == 4
+        and verdict.splitlines()[-1].startswith("Cabinet gate:"), verdict)
   check("unit gate reported first",
         verdict.index("Unit gate:") < verdict.index("IFC gate:"), verdict)
-  verdict = serve._gate_verdict_lines("", "", "", "", False)
+  verdict = serve._gate_verdict_lines("", "", "", "", "", False)
   check("non-routing gates not applicable",
         "not applicable" in verdict, verdict)
 
@@ -3777,8 +3832,12 @@ def test_conn_gate_objecttype_normalized():
         {"unit_ok": True, "scale": 1.0},
         {"ifc_ok": True, "violations": 0},
         {"clashes": 0, "frame_ok": True, "frame_outside": 0},
-        scores)
-    verdict = serve._gate_verdict_lines("", "", "", "", True, scores=vector)
+        scores,
+        # Round 30: this one-row model has no ground-truth rows, so the
+        # cabinet gate is not applicable (the SKIP parse).
+        {"missing": 0, "racks": 0, "applicable": False, "ok": True})
+    verdict = serve._gate_verdict_lines(
+        "", "", "", "", "", True, scores=vector)
     check("verdict line carries the fallback warning",
           "Connectivity gate: PASS" in verdict
           and "WARNING" in verdict and "Name fallback" in verdict,
@@ -4694,79 +4753,70 @@ def test_sep_gate_run24_twelve_clashes():
           "SEP collisions: 0" in out, out)
 
 
-def test_run25_AB_guidance_mounted():
-  print("run-29 guidance is mounted for routing workers (frozen run29 "
-        "trimmed delivery rule, corrected coverage definition, "
-        "three-point status)")
+def test_run30_cabinet_guidance_mounted():
+  print("round-30 cabinet guidance is mounted for routing workers "
+        "(general cabinet rule, no frozen delivery, 0/112 acceptance)")
   session = FakeSession(21600)
   session.instruction = "Route the cable tray, busway and chilled water in the data hall."
   worker = serve.Agent(session, role="worker")
   prompt = worker.system_prompt("")
+  # Round-30 section marker: this round fixes coverage only.
+  check("round-30 guidance section marker in the prompt",
+        "第 30 轮" in prompt and "本轮只修一件事" in prompt, prompt)
   # The corrected coverage definition: cabinet row lengths and the
-  # reach rule must be in the prompt.
+  # reach rule must still be in the prompt.
   for num in ("17400", "18000", "17600", "18400"):
     check(f"cabinet row length {num} in the prompt", num in prompt, prompt)
   check("reach rule in the prompt",
         "±2500 mm" in prompt and "邻排" in prompt, prompt)
-  # The frozen-delivery rule: new hashes and total, and the copy order.
-  for num in ("4f26aee1db74", "bd98c85067b4", "353,206"):
-    check(f"frozen run29 number {num} in the prompt", num in prompt, prompt)
-  check("frozen delivery rule in the prompt",
-        "冻结哈希" in prompt and "原样复制" in prompt, prompt)
-  # The superseded run27 trimmed model is quoted (hashes + total +
-  # official score) and marked replaced — the agent must not deliver
-  # it anymore.
-  for num in ("0eac0985bc73", "ce503a75b252", "354,895", "0.722557"):
-    check(f"superseded run27 number {num} in the prompt", num in prompt, prompt)
-  check("run27 trimmed marked superseded in the prompt",
-        "已由 run29 修剪版" in prompt, prompt)
-  # The superseded run26 trimmed model is quoted (hashes + total) and
-  # marked do-not-deliver — the agent must not deliver it anymore.
-  for num in ("bc1810f153cd", "06b9b99001d8", "356,081"):
-    check(f"superseded run26 number {num} in the prompt", num in prompt, prompt)
-  # The run27 base — the run-26 delivered 0.664124 model — is quoted
-  # (hash + total + score) and marked do-not-deliver.
-  for num in ("10c25ec809b7", "386,120", "0.664124"):
-    check(f"delivered run26 base number {num} in the prompt", num in prompt, prompt)
-  # The superseded A+B record is quoted (hashes + total) and marked
-  # replaced — the agent must not deliver A+B anymore.
-  for num in ("d7ae59a258eb6", "2599aa8173b0", "361,197"):
-    check(f"superseded A+B number {num} in the prompt", num in prompt, prompt)
-  check("A+B marked superseded in the prompt",
-        "同样不要再交" in prompt, prompt)
-  # The three-point status: length target met (356,569 still quoted as
-  # the line), projected score at the 1.6% violation rate, and the 0.72
-  # condition.
-  check("length target line in the prompt", "356,569" in prompt, prompt)
-  check("projected score at 1.6% violation rate in the prompt",
-        "0.7261" in prompt, prompt)
-  # The trimmed east ends: tray/busway and CHW.
-  for num in ("14679", "16450", "16400", "16750"):
-    check(f"trimmed tray/busway east end {num} in the prompt", num in prompt, prompt)
-  for num in ("15914", "16528", "14923", "16525", "15922", "17516"):
-    check(f"trimmed CHW east end {num} in the prompt", num in prompt, prompt)
-  check("run-29 guidance section marker in the prompt",
-        "第 29 轮指引" in prompt, prompt)
-  check("no run-28 guidance section in the prompt",
-        "第 28 轮指引" not in prompt, prompt)
-  check("no run-27 guidance section in the prompt",
-        "第 27 轮指引" not in prompt, prompt)
-  check("no run-26 guidance section in the prompt",
-        "第 26 轮指引" not in prompt, prompt)
-  # The old A+B east ends (except D 16555, unchanged) must be GONE from
-  # the prompt — the agent must not rebuild from the old table.
-  for num in ("15499", "16557", "15881", "15144", "16875"):
-    check(f"old east end {num} absent from the prompt",
+  # The general cabinet rule: full-range coverage, headers computed
+  # from the rack positions, never hard-coded — and it must hold under
+  # any rearrangement of the rows.
+  check("cabinet rule: cover the full range, centre-only is not enough",
+        "只盖到中心不算" in prompt and "机柜中心-300" in prompt, prompt)
+  check("cabinet rule: headers computed from rack positions",
+        "最东机柜的东沿" in prompt and "最西机柜的西沿" in prompt
+        # The phrase spans a line break in the guidance ("从你建的机柜\n
+        # 位置算出来"), so check the two halves separately.
+        and "从你建的机柜" in prompt and "位置算出来" in prompt, prompt)
+  check("cabinet rule: no hard-coded rows, coordinates or cut lengths",
+        "不许写死排号、坐标或某个剪切长度" in prompt, prompt)
+  check("cabinet rule: holds under rearrangement",
+        "改名、乱序、镜像、平移、源端换侧、排长不同" in prompt, prompt)
+  # The expectation, not a failure: ~0.659 after the +35,800 mm repair.
+  check("round-30 score expectation in the prompt",
+        "0.659" in prompt and "35,800" in prompt and "389,006" in prompt,
+        prompt)
+  check("round-30 score is an expectation, not a failure",
+        "是预期" in prompt and "不是失败" in prompt, prompt)
+  # No frozen delivery: there is no frozen/ directory, nothing to copy
+  # — the agent generates the model from the task inputs itself.
+  check("no frozen delivery in the prompt",
+        "没有 frozen/" in prompt and "不要复制任何现成文件" in prompt
+        and "自己写 solution.py" in prompt, prompt)
+  check("no run-29 frozen hashes in the prompt",
+        "4f26aee1" not in prompt and "bd98c850" not in prompt, prompt)
+  check("no frozen-delivery wording in the prompt",
+        "冻结哈希" not in prompt and "原样复制" not in prompt, prompt)
+  # The cabinet gate: a fifth gate, fail-stop, naming the missing racks.
+  check("cabinet gate in the prompt",
+        "/tmp/cabinet_gate.py" in prompt and "失败即停" in prompt, prompt)
+  check("cabinet acceptance 0/112 in the prompt",
+        "0/112" in prompt and "逐柜缺失" in prompt, prompt)
+  # The old run-29/27/26 numbers must ALL be gone — the agent must not
+  # rebuild from any superseded table.
+  for num in ("353,206", "0.722557", "354,895", "356,081", "386,120",
+              "0.664124", "361,197", "356,569", "0.7261"):
+    check(f"superseded run number {num} absent from the prompt",
           num not in prompt, prompt)
-  # The run26-trimmed east ends must also be GONE (14679 stays: it is
-  # also a run27/run29 end for A/C/E).
-  for num in ("16603", "15061", "16555", "14324", "16931"):
-    check(f"run26 east end {num} absent from the prompt",
+  for num in ("14679", "16450", "16400", "16750",
+              "15914", "16528", "14923", "16525", "15922", "17516"):
+    check(f"run-29 east end {num} absent from the prompt",
           num not in prompt, prompt)
-  # The run27-trimmed east ends must also be GONE (B/D/F were cut
-  # further for run 29; A/C/E ends are unchanged).
-  for num in ("16650", "16950", "16600", "17708"):
-    check(f"run27 east end {num} absent from the prompt",
+  for num in ("15499", "16557", "15881", "15144", "16875",
+              "16603", "15061", "16555", "14324", "16931",
+              "16650", "16950", "16600", "17708"):
+    check(f"superseded east end {num} absent from the prompt",
           num not in prompt, prompt)
   # The void run-24 numbers must STILL be absent.
   for num in ("14332", "14850", "14526", "14844", "15205",
@@ -4774,12 +4824,14 @@ def test_run25_AB_guidance_mounted():
               "16308", "14703", "16305", "339,079"):
     check(f"void east-end number {num} still absent from the prompt",
           num not in prompt, prompt)
+  check("no run-29 guidance section in the prompt",
+        "第 29 轮指引" not in prompt, prompt)
   check("no run-24 guidance section in the prompt",
         "第 24 轮长度指引" not in prompt, prompt)
-  check("RUN25_LENGTH_GUIDANCE_AB constant exists",
-        hasattr(serve, "RUN25_LENGTH_GUIDANCE_AB"), dir(serve))
-  check("A-only guidance constant is superseded (renamed to AB)",
-        not hasattr(serve, "RUN25_LENGTH_GUIDANCE_A"), dir(serve))
+  check("RUN30_CABINET_GUIDANCE constant exists",
+        hasattr(serve, "RUN30_CABINET_GUIDANCE"), dir(serve))
+  check("RUN25_LENGTH_GUIDANCE_AB constant is gone",
+        not hasattr(serve, "RUN25_LENGTH_GUIDANCE_AB"), dir(serve))
   # P0 is untouched: the run-23 patches still lead the prompt.
   check("run-23 patches still mounted for routing workers",
         "第 23 轮已验证补丁" in prompt, prompt)
@@ -5061,43 +5113,54 @@ def test_correct_summary_blanket_claim():
 
 def test_gate_verdict_unmeasured():
   print("gate verdict reports unmeasured gates as 未验证, never as passed "
-        "(run 23)")
+        "(run 23; round 30 adds the cabinet gate)")
   verdict = serve._gate_verdict_lines(
-      "", "", "", "", True, scores=None,
+      "", "", "", "", "", True, scores=None,
       measured={"Unit": False, "IFC": False, "Separation": False,
-                "Connectivity": False})
+                "Connectivity": False, "Cabinet": False})
   check("every gate is 未验证 when nothing measured",
-        verdict.count("未验证") == 4, verdict)
+        verdict.count("未验证") == 5, verdict)
   check("no gate claims no failures reported",
         "no failures reported" not in verdict, verdict)
   partial = serve._gate_verdict_lines(
-      "", "", "", "", True,
+      "", "", "", "", "", True,
       scores={"clashes": 0, "segments": {}, "lengths_mm": {},
-              "length_mm": 0, "name_fallback": 0},
+              "length_mm": 0, "name_fallback": 0,
+              "cabinet_missing": 0, "cabinet_ok": True,
+              "cabinet_applicable": True, "cabinet_racks": 112},
       measured={"Unit": True, "IFC": True, "Separation": True,
-                "Connectivity": False})
+                "Connectivity": False, "Cabinet": True})
   check("measured gates report normally, unmeasured is 未验证",
         "Separation gate: PASS" in partial
-        and "Connectivity gate: 未验证" in partial, partial)
+        and "Connectivity gate: 未验证" in partial
+        and "Cabinet gate: PASS" in partial, partial)
   # A failing gate is never masked as 未验证: gaps win over the map.
   failing = serve._gate_verdict_lines(
-      "", "", "SEP FAIL: 3 clashes", "", True, scores=None,
+      "", "", "SEP FAIL: 3 clashes", "", "", True, scores=None,
       measured={"Unit": True, "IFC": True, "Separation": False,
-                "Connectivity": True})
+                "Connectivity": True, "Cabinet": True})
   check("a failing gate still reports FAIL",
         "Separation gate: FAIL" in failing, failing)
+  # A failing cabinet gate is never masked either.
+  cabinet_fail = serve._gate_verdict_lines(
+      "", "", "", "", "CABINET missing: 18", True, scores=None,
+      measured={"Unit": True, "IFC": True, "Separation": True,
+                "Connectivity": True, "Cabinet": False})
+  check("a failing cabinet gate still reports FAIL",
+        "Cabinet gate: FAIL" in cabinet_fail, cabinet_fail)
   # Without the measured map the old behaviour is unchanged.
-  old = serve._gate_verdict_lines("", "", "", "", True)
+  old = serve._gate_verdict_lines("", "", "", "", "", True)
   check("no measured map keeps the old wording",
-        old.count("no failures reported") == 4, old)
-  # Non-routing tasks: SEP/CONN stay not applicable, Unit/IFC 未验证.
+        old.count("no failures reported") == 5, old)
+  # Non-routing tasks: SEP/CONN/CABINET stay not applicable, Unit/IFC 未验证.
   nonrouting = serve._gate_verdict_lines(
-      "", "", "", "", False, scores=None,
+      "", "", "", "", "", False, scores=None,
       measured={"Unit": False, "IFC": False, "Separation": False,
-                "Connectivity": False})
+                "Connectivity": False, "Cabinet": False})
   check("non-routing gates stay not applicable",
         "Separation gate: not applicable" in nonrouting
         and "Connectivity gate: not applicable" in nonrouting
+        and "Cabinet gate: not applicable" in nonrouting
         and "Unit gate: 未验证" in nonrouting, nonrouting)
 
 
@@ -5125,177 +5188,147 @@ async def test_file_hashes_binding():
         bound == hashes, bound)
 
 
-async def test_frozen_delivery_intercept():
-  print("frozen delivery intercept (run 29): a model that is not the "
-        "frozen run29 trimmed model fails the gates with a HASH MISMATCH "
-        "gap; the frozen hashes pass clean")
-  import hashlib
-  import json
-  import os
-  fixtures = os.path.join(os.path.dirname(__file__), "fixtures")
-  gt = json.load(open(os.path.join(fixtures, "run29-trimmed-model",
-                                  "ground_truth.json")))
-  frozen = {"solution.py": serve.FROZEN_SOLUTION_SHA256,
-            "model.ifc": serve.FROZEN_MODEL_SHA256}
-  # The constants must be the actual hashes of the frozen fixture files
-  # (a freeze updates both together — never one without the other).
-  for name, const in (("solution.py", serve.FROZEN_SOLUTION_SHA256),
-                      ("model.ifc", serve.FROZEN_MODEL_SHA256)):
-    digest = hashlib.sha256(open(os.path.join(
-        fixtures, "run29-trimmed-model", "output", name), "rb").read()
-    ).hexdigest()
-    check(f"frozen {name} hash matches the fixture file",
-          digest == const, digest)
-  check("frozen hashes match the frozen model exactly",
-        serve._frozen_hash_gap(frozen, gt) == "", frozen)
-  # The module-level row tables must stay in sync with the CONN gate
-  # script's own tables (the script is standalone, so they are copies).
-  check("frozen row tables match the gate script's tables",
-        serve._FROZEN_TASK_ROWS == {"A", "B", "C", "D", "E", "F"}
-        and serve._FROZEN_TASK_DRAWN_ROW
-        == {'A': (1825, 19242), 'B': (1825, 19851), 'C': (1825, 19470),
-            'D': (1787, 19851), 'E': (1825, 19242), 'F': (1825, 20269)}
-        and "'A': (1825, 17400)" in serve.CONN_GATE_SCRIPT
-        and "'C': (1825, 17600)" in serve.CONN_GATE_SCRIPT
-        and "'F': (1825, 18400)" in serve.CONN_GATE_SCRIPT
-        and "'A': (1825, 19242)" in serve.CONN_GATE_SCRIPT
-        and "'F': (1825, 20269)" in serve.CONN_GATE_SCRIPT, gt)
-  check("no ground truth means no frozen check",
-        serve._frozen_hash_gap({"solution.py": "a" * 64,
-                                "model.ifc": "b" * 64}, None) == "", gt)
-  check("another task's ground truth means no frozen check",
-        serve._frozen_hash_gap({"solution.py": "a" * 64,
-                                "model.ifc": "b" * 64},
-                               _smoke_task_ground_truth()) == "", gt)
-  # Run 26 regression: the vision merge replaces rows' x_start/x_end
-  # with tile-schedule values (>50 mm off the drawn extents) — the
-  # check must still apply via the snapshotted geometry rows, and must
-  # NOT silently skip. A merged GT with wrong hashes is a mismatch.
-  merged_gt = json.loads(json.dumps(gt))
-  merged_gt["_geometry_rows"] = [dict(r) for r in gt["rows"]]
-  for r in merged_gt["rows"]:
-    r["x_start"] = r["x_start"] + 300
-    r["x_end"] = r["x_end"] - 300
-  check("vision-merged rows still apply via _geometry_rows",
-        "HASH MISMATCH" in serve._frozen_hash_gap(
-            {"solution.py": "a" * 64, "model.ifc": "b" * 64}, merged_gt),
-        merged_gt)
-  check("merged rows without a geometry snapshot do not apply",
-        serve._frozen_hash_gap(
-            {"solution.py": "a" * 64, "model.ifc": "b" * 64},
-            {k: v for k, v in merged_gt.items()
-             if k != "_geometry_rows"}) == "", merged_gt)
-  # The skip reason: empty for this task, loud for anything else.
-  check("skip reason is empty for this task's ground truth",
-        serve._frozen_skip_reason(gt) == "", gt)
-  check("skip reason names the problem for another task's ground truth",
-        serve._frozen_skip_reason(_smoke_task_ground_truth()) != "",
-        _smoke_task_ground_truth())
-  check("skip reason names the problem with no ground truth",
-        serve._frozen_skip_reason(None) != "", None)
-  wrong_sol = {**frozen, "solution.py": "c" * 64}
-  gap = serve._frozen_hash_gap(wrong_sol, gt)
-  check("wrong solution.py hash is a HASH MISMATCH gap naming the file",
-        "HASH MISMATCH" in gap and "solution.py" in gap
-        and serve.FROZEN_SOLUTION_SHA256[:12] in gap, gap)
-  wrong_mod = {**frozen, "model.ifc": ""}
-  gap = serve._frozen_hash_gap(wrong_mod, gt)
-  check("missing model.ifc is a HASH MISMATCH gap naming the file",
-        "HASH MISMATCH" in gap and "model.ifc" in gap
-        and "missing" in gap, gap)
-  # End to end through _measure_gates with the fake agent (whose files
-  # hash to a*64 / b*64, i.e. not the frozen model): the gaps carry the
-  # mismatch and the verdict carries the FAIL line.
+def test_no_frozen_machinery():
+  print("round 30: no frozen machinery remains in the harness — the "
+        "pre-made run-29 model was a human-authored answer, not a "
+        "harness-generated one, and must not be deliverable")
+  # Every frozen constant and helper from runs 26–29 is gone.
+  for name in ("FROZEN_SOLUTION_SHA256", "FROZEN_MODEL_SHA256",
+               "_FROZEN_TASK_ROWS", "_FROZEN_TASK_DRAWN_ROW",
+               "_FROZEN_FIXTURE_DIR", "_FROZEN_INJECT_DIR",
+               "_inject_frozen_model", "_frozen_hash_gap",
+               "_frozen_skip_reason", "_frozen_applicable_rows"):
+    check(f"frozen name {name} is gone from serve",
+          not hasattr(serve, name), dir(serve))
+  # The round-30 guidance never tells the agent to copy a frozen file.
+  check("guidance has no frozen copy instruction",
+        "cp frozen/solution.py" not in serve.RUN30_CABINET_GUIDANCE
+        and "cp frozen/model.ifc" not in serve.RUN30_CABINET_GUIDANCE,
+        serve.RUN30_CABINET_GUIDANCE)
+  # The run-29 fixture stays on disk as a regression control, but the
+  # harness no longer reads it at run time.
+  check("serve.py never references the run29 fixture path",
+        "run29-trimmed-model" not in open(serve.__file__).read(),
+        "fixture path in serve.py")
+
+
+def test_cabinet_gate_on_fixtures():
+  print("cabinet gate (round 30): the run-29 model FAILS with 18 missing "
+        "cabinets; the rack-complete model PASSES with 0/112")
+  try:
+    import ifcopenshell  # noqa: F401
+  except ImportError:
+    print("  skipped: ifcopenshell not installed")
+    return
+  import shutil
+  import subprocess
+  import tempfile
+
+  def run_gate(fixture):
+    fixtures = os.path.join(os.path.dirname(__file__), "fixtures")
+    with tempfile.TemporaryDirectory() as tmp:
+      workdir = os.path.join(tmp, "model")
+      shutil.copytree(os.path.join(fixtures, fixture), workdir)
+      script = os.path.join(workdir, "cabinet_gate.py")
+      with open(script, "w") as f:
+        # The EMBEDDED script (the one the harness runs), not the
+        # standalone file — the embed must be faithful.
+        f.write(serve.CABINET_GATE_SCRIPT)
+      g = subprocess.run([sys.executable, script], cwd=workdir,
+                         capture_output=True, text=True)
+      return g.stdout + g.stderr
+
+  out29 = run_gate("run29-trimmed-model")
+  check("run-29 model fails the cabinet gate",
+        "CABINET_GATE: FAIL" in out29, out29)
+  check("run-29 model misses exactly 18 cabinets",
+        "CABINET missing: 18" in out29, out29)
+  check("run-29 gate names the missing racks (step 0 IDs)",
+        "Rack-A-16" in out29 and "Rack-D-21" in out29
+        and "Rack-E-16" in out29, out29)
+  check("run-29 gate counts per row match step 0",
+        "row A: 19 racks, tray 15/19 full" in out29
+        and "row F: 17 racks, tray 17/17 full" in out29, out29)
+  out30 = run_gate("run30-cabinet-complete-model")
+  check("rack-complete model passes the cabinet gate",
+        "CABINET_GATE: PASS" in out30, out30)
+  check("rack-complete model misses 0 cabinets",
+        "CABINET missing: 0" in out30, out30)
+  check("rack-complete model serves every row fully",
+        "row A: 19 racks, tray 19/19 full, busway 19/19 full" in out30
+        and "row D: 21 racks, tray 21/21 full, busway 21/21 full" in out30,
+        out30)
+
+
+def test_cabinet_gate_scores():
+  print("cabinet gate score parsing (round 30)")
+  check("SKIP is conclusive not-applicable",
+        serve._cabinet_gate_scores(
+            "exit code 0\nCABINET_GATE: SKIP (no racks in this task)")
+        == {"missing": 0, "racks": 0, "applicable": False, "ok": True})
+  check("PASS parses 0 missing on 112 racks",
+        serve._cabinet_gate_scores(
+            "exit code 0\nCABINET rows: 6, racks: 112\n"
+            "CABINET missing: 0\nCABINET_GATE: PASS")
+        == {"missing": 0, "racks": 112, "applicable": True, "ok": True})
+  check("FAIL parses 18 missing on 112 racks",
+        serve._cabinet_gate_scores(
+            "exit code 0\nCABINET rows: 6, racks: 112\n"
+            "CABINET MISS A Rack-A-16: centre x=14700 tray gap 321mm (east)\n"
+            "CABINET missing: 18\nCABINET_GATE: FAIL")
+        == {"missing": 18, "racks": 112, "applicable": True, "ok": False})
+  check("FAIL with 0 racks is ok False (ranks in the failing layer)",
+        serve._cabinet_gate_scores(
+            "exit code 0\nCABINET rows: 6, racks: 0\n"
+            "CABINET missing: 0\nCABINET_GATE: FAIL")
+        == {"missing": 0, "racks": 0, "applicable": True, "ok": False})
+  check("no missing line is inconclusive",
+        serve._cabinet_gate_scores(
+            "exit code 0\nCABINET_GATE: FAIL") == {})
+
+
+async def test_cabinet_gate_fail_stop_solve():
+  print("cabinet gate drives a fix round in solve() (round 30): the "
+        "round-1 FAIL names the missing racks to the worker, the "
+        "round-2 PASS verifies")
   session = FakeSession(21600)
   session.instruction = "Route the cable tray, busway and chilled water."
-  worker = FakeAgent(session, role="worker")
-  FakeAgent.reset(bash_outputs=[*_clean_gate_outputs(461817)])
-  gaps, verdict, scores, bound = await serve._measure_gates(
-      worker, True, gt)
-  check("measure_gates flags a non-frozen delivery",
-        "HASH MISMATCH" in gaps
-        and "Frozen delivery: FAIL" in verdict, verdict)
-  # And with the frozen hashes the same measurement passes the check.
-  FakeAgent.reset(bash_outputs=[*_clean_gate_outputs(461817)],
-                  file_hashes=[serve.FROZEN_SOLUTION_SHA256,
-                               serve.FROZEN_MODEL_SHA256])
-  gaps2, verdict2, _scores2, _bound2 = await serve._measure_gates(
-      worker, True, gt)
-  check("measure_gates passes a frozen delivery",
-        "HASH MISMATCH" not in gaps2
-        and "Frozen delivery: FAIL" not in verdict2, verdict2)
-  # Run 26 regression, end to end: with another task's ground truth the
-  # check skips — but the verdict says so loudly, never silently.
-  FakeAgent.reset(bash_outputs=[*_clean_gate_outputs(461817)])
-  gaps3, verdict3, _scores3, _bound3 = await serve._measure_gates(
-      worker, True, _smoke_task_ground_truth())
-  check("measure_gates logs a skipped frozen check loudly",
-        "HASH MISMATCH" not in gaps3
-        and "Frozen delivery: FAIL" not in verdict3
-        and "FROZEN CHECK SKIPPED" in verdict3, verdict3)
-
-
-async def test_frozen_model_injection():
-  print("frozen model injection (run 29): solve() copies the frozen "
-        "run29 trimmed files into the agent's workdir before the work "
-        "phase, verified by read-back hash — the run-27 agent tried "
-        "tests/fixtures/... in the container and got FileNotFoundError")
-  import hashlib
-  import json
-  import os
-  fixtures = os.path.join(os.path.dirname(__file__), "fixtures")
-  gt = json.load(open(os.path.join(fixtures, "run29-trimmed-model",
-                                  "ground_truth.json")))
-  session = FakeSession(21600)
-  session.instruction = "Route the cable tray, busway and chilled water."
-  ok = await serve._inject_frozen_model(session, gt)
-  check("injection succeeds for this task's ground truth", ok, session.logs)
-  for name, const in (("solution.py", serve.FROZEN_SOLUTION_SHA256),
-                      ("model.ifc", serve.FROZEN_MODEL_SHA256)):
-    key = "/app/frozen/" + name
-    check(f"frozen/{name} lands in the workdir with the fixture bytes",
-          session.files.get(key) == open(os.path.join(
-              fixtures, "run29-trimmed-model", "output", name),
-              "rb").read(), key)
-    check(f"injected frozen/{name} hashes to the frozen constant",
-          hashlib.sha256(session.files[key]).hexdigest() == const, key)
-  check("injection logs a verified success loudly",
-        any("FROZEN_INJECT" in log and "verified" in log
-            for log in session.logs), session.logs)
-  # The guidance and the gap text must point at the workdir copy, not
-  # at the repo path the container cannot see.
-  check("guidance tells the agent to copy from frozen/",
-        "cp frozen/solution.py output/solution.py"
-        in serve.RUN25_LENGTH_GUIDANCE_AB
-        and "frozen/model.ifc" in serve.RUN25_LENGTH_GUIDANCE_AB,
-        serve.RUN25_LENGTH_GUIDANCE_AB)
-  check("guidance warns the repo fixture path does not open",
-        "tests/fixtures/" in serve.RUN25_LENGTH_GUIDANCE_AB
-        and "打不开" in serve.RUN25_LENGTH_GUIDANCE_AB,
-        serve.RUN25_LENGTH_GUIDANCE_AB)
-  gap = serve._frozen_hash_gap(
-      {"solution.py": "c" * 64, "model.ifc": "d" * 64}, gt)
-  check("HASH MISMATCH gap points at the workdir frozen/ copy",
-        "frozen/solution.py" in gap
-        and "tests/fixtures/run29-trimmed-model/output/solution.py"
-        not in gap, gap)
-  # Another task's ground truth: no injection, and the skip is logged.
-  session2 = FakeSession(21600)
-  ok2 = await serve._inject_frozen_model(
-      session2, _smoke_task_ground_truth())
-  check("injection skips another task's ground truth",
-        ok2 is False
-        and "/app/frozen/solution.py" not in session2.files
-        and any("FROZEN_INJECT" in log and "skipped" in log
-                for log in session2.logs), session2.logs)
-  # No ground truth at all: same skip, no crash.
-  session3 = FakeSession(21600)
-  ok3 = await serve._inject_frozen_model(session3, None)
-  check("injection skips with no ground truth",
-        ok3 is False
-        and "/app/frozen/solution.py" not in session3.files, session3.logs)
-
-
+  cabinet_fail = (
+      "exit code 0\nCABINET rows: 6, racks: 112\n"
+      "CABINET MISS A Rack-A-16: centre x=14700 tray gap 321mm (east); "
+      "busway gap 321mm (east)\n"
+      "CABINET missing: 18\n"
+      "CABINET FAIL: A Rack-A-16 (centre x=14700) tray gap 321mm (east); "
+      "busway gap 321mm (east)\n"
+      "CABINET_GATE: FAIL")
+  FakeAgent.reset(
+      scripts={
+          "planner": ["p"],
+          "worker": ["worker summary"],
+          "verifier": ["PASS", "PASS"],
+      },
+      # Two clean rounds for the other four gates (350,000 mm: below
+      # the length round, so only the cabinet gate drives the fix).
+      bash_outputs=[*_clean_gate_outputs(350000)] * 2,
+      cabinet_result=[cabinet_fail, FakeAgent._cabinet_pass()],
+  )
+  real = serve.Agent
+  serve.Agent = FakeAgent
+  try:
+    result = await serve.solve(session)
+  finally:
+    serve.Agent = real
+  worker = FakeAgent.first("worker")
+  check("one cabinet-driven fix round", len(worker.resumes) == 1,
+        worker.resumes)
+  check("cabinet gaps reached the worker",
+        "CABINET" in worker.resumes[0]
+        and "Rack-A-16" in worker.resumes[0]
+        and "18" in worker.resumes[0], worker.resumes[0])
+  check("result verified after the cabinet fix",
+        "Independent verification: PASS." in result, repr(result))
+  check("final verdict carries the cabinet PASS",
+        "Cabinet gate: PASS" in result, repr(result))
 async def test_stale_measurement_remeasures():
   print("final hash check regenerates and re-measures when the files "
         "changed since the last gate run (run 23)")
@@ -5595,7 +5628,7 @@ async def main():
   test_run24_offline_variants()
   test_conn_gate_run25_replay()
   test_sep_gate_run24_twelve_clashes()
-  test_run25_AB_guidance_mounted()
+  test_run30_cabinet_guidance_mounted()
   test_run25_A_variant_gates()
   test_run25_AB_variant_gates()
   test_layered_ranking()
@@ -5603,8 +5636,10 @@ async def main():
   test_correct_summary_blanket_claim()
   test_gate_verdict_unmeasured()
   await test_file_hashes_binding()
-  await test_frozen_delivery_intercept()
-  await test_frozen_model_injection()
+  test_no_frozen_machinery()
+  test_cabinet_gate_on_fixtures()
+  test_cabinet_gate_scores()
+  await test_cabinet_gate_fail_stop_solve()
   await test_stale_measurement_remeasures()
   test_conn_gate_predefined_warning()
   test_conn_gate_run22_fixture()
