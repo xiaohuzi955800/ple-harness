@@ -280,7 +280,7 @@ P0-2 D01 子图（整体改，一次改完，禁止逐段改）：第 22 轮的 
 • tray Row-D header × CHW Drop-D01 重叠 [168.3, 148.1, 127] mm：只把 D 行的 tray header 向南移 300 mm（不要动其它行的 header），让 D01 drop 从它旁边通过。
 • CHW Row-D header × CHW Branch-D01 重叠 [168.3, 84.1, 168.3] mm：把 Branch-D01 缩短 84.1 mm，让它停在 CHW Row-D header 的南表面（y=11291），不要做到 header 中心线。
 改完立即重跑 /tmp/sep_gate.py、/tmp/conn_gate.py、/tmp/cabinet_gate.py 和 /tmp/clearance_gate.py，确认 SEP=0、CHW 仍为 1 个网络、逐柜缺失为 0 且净空门禁 PASS。
-P1-1 长度（P0 全部通过后再做）：删掉北环线 CHW-NorthPerimeter（已验证免费：省 24,916 mm，覆盖和连通不变）；南环线 CHW-SouthPerimeter 必须保留（它桥接着 4 个 drop：CHW-Drop-CRAH-01/02/03/04，删掉会让 CHW 从 7 个网络变成 10 个）。缩短行 header 绝不许缩到机柜服务范围之外（header 必须盖住每排最东机柜的东沿，见第 32 轮指引），改完必须重跑 /tmp/conn_gate.py、/tmp/cabinet_gate.py 和 /tmp/clearance_gate.py 并确认每行每种服务覆盖 ≥80%、逐柜缺失为 0 且净空门禁 PASS，否则回退。
+P1-1 长度（P0 全部通过后再做）：删掉北环线 CHW-NorthPerimeter（已验证免费：省 24,916 mm，覆盖和连通不变）；南环线 CHW-SouthPerimeter 必须保留（它桥接着 4 个 drop：CHW-Drop-CRAH-01/02/03/04，删掉会让 CHW 从 7 个网络变成 10 个）。缩短行 header 绝不许缩到机柜服务范围之外（header 必须盖住每排最东机柜的东沿，见第 33 轮指引），改完必须重跑 /tmp/conn_gate.py、/tmp/cabinet_gate.py 和 /tmp/clearance_gate.py 并确认每行每种服务覆盖 ≥80%、逐柜缺失为 0 且净空门禁 PASS，否则回退。
 
 """
 
@@ -300,11 +300,11 @@ P1-1 长度（P0 全部通过后再做）：删掉北环线 CHW-NorthPerimeter�
 # A+B east-end table built on the fitted lengths is void on B/F, which
 # read 81.8%, not 82%, under the corrected gate.) P0 is untouched.
 
-RUN32_CABINET_GUIDANCE = """
-第 32 轮：本轮只修两件事，上一轮的违规率与长度。上一轮失败：三服务
-全放头顶同一走廊（托盘 2950、母线 2780、冷水 2600，y 只差 ±300），
-排头重叠处间隙只剩 23 / 181.7 / 11.7 毫米，违规率 0.0886 恶化到
-0.2439；冷水排头又延到了排端（多走 20,400 毫米），总长 421,757 毫米。
+RUN33_CABINET_GUIDANCE = """
+第 33 轮：本轮只修三件事，上一轮的两处违规与干管端头。上一轮得分
+0.638016（总长 401,473.75 毫米，长度比 0.6491，违规率 0.0171）：
+7 项全过，逐柜 0/128，但有 2 处违规——母线西干管 1700 毫米宽（喷淋
+违规）与托盘馈线 × 冷水西干管 171.7 毫米间隙（headroom 违规）。
 本轮不追任何旧分数——此前最高的分数是在错误模型上算出来的
 （机柜数不对、CRAH 高度建错），不是目标。
 官方机柜 128 台（A-601 机柜表 + A-101 bay 序列，不许自行布柜）：
@@ -344,9 +344,27 @@ F 4500/9300/17500）——gt 的 x 有约 30 毫米测量误差，照 gt x 建�
 下地板段顶 ≤−300 毫米（母线 −600 → 顶 −453）；任何段不得占据
 楼板带 z −300..0（母线没有立管：它进下地板就一直待在下地板，
 不升到 CRAH，也不需要 PDU 立管）。
+本轮第一改：母线西干管收窄（喷淋违规的根因）。上一轮干管做成
+1700 毫米宽的整块板（x 100..1800），超过 NFPA 13 的 1200 毫米
+宽障碍阈值（障碍宽于 1200 毫米、下方无喷淋头即违规），全模型
+只有它一个超宽段。本轮干管宽 **1090 毫米**（x 710..1800，中心
+1255），东面仍贴到 6 排母线排头西端（x=1800），不用加馈线，
+长度一毫米不加。不要走"干管收窄到 128 + 加 6 根馈线"的老路——
+那要 +3,816 毫米，超过盈亏线，分数反而更低。收窄后全模型再无
+一段宽于 1200 毫米。干管西面 x=710，离托盘干管东面（x=700）
+留 10 毫米；入口 [27, 9889] 到干管 683 毫米 < 2500，仍连通。
+本轮第二改：三根干管端头裁到最外侧取出口面（上一轮三根干管都
+按 17000 取整，端头伸出很多）。干管不必伸出最后一个分支，裁到
+取出口面是标准做法，不改任何连接：托盘干管 y 3404.5..18677.5
+（长 15273，A 馈线南面到 F 馈线北面，省 1,727 毫米）；母线干管
+y 2936..16864（长 13928，A 排头南面到 F 排头北面，省 3,072
+毫米）；冷水南环管东端裁到 CRAH-04 落水管东面 x=25867（省 133
+毫米）。三处合计省 4,932 毫米。裁后干管与每个馈线/排头的接触
+仍是整面（不是线接触），入口距离仍 <2500。冷水干管北端不裁
+（17600 已是 F 馈线面，再裁变线接触，有断连风险）。
 冷水干管 x=1500（馈线长 215.85 毫米；干管放 x=1600 时馈线只剩
 115.85 毫米，比管径还短，SEP 门禁会误报）；南侧环管 y=468，
-x 从 1584.15 到 26000。干管范围规则：每根干管必须盖住本服务
+x 从 1584.15 到 25867。干管范围规则：每根干管必须盖住本服务
 全部六排的馈线/排头——托盘干管北端 ≥18677.5 毫米（F 托盘移到
 18336 后，干管只到 17800 会断开 F 托盘馈线，CONN 失败）。
 支管表（全部计入总长）：C 排 3 根（737.85/735.85/719.85 毫米，
@@ -356,6 +374,13 @@ x 从 1584.15 到 26000。干管范围规则：每根干管必须盖住本服务
 1415.85——干管在 x=1500 时这个长度才是 179.85，干管挪了它也得改）。
 6 根 C/F 支管合计约 4,430 毫米（平均约 738 毫米），不是单根
 4,430 毫米。CRAH-02/03/04 的下引线直接碰到南侧环管，不用支管。
+本轮不修的残留（已核实无低成本解法，不要碰）：托盘馈线 × 冷水
+西干管 5 处交叉（A–E 排，间隙 171.7 毫米，官方计 1 处）。只修其中
+一处是糊弄检查器（其余 4 处间隙原样保留）；托盘馈线抬高会被喷淋
+顶住（需底 ≥3068.3，顶 3195.3 > 3115）；冷水干管下沉会破 2600 净空；
+干管移位会在别处造出同样的交叉。真正清掉要换反向梳形拓扑（多
+20–25 米，分数 0.611–0.618，比基线还低），本轮不做。预期官方仍计
+1 处违规。
 建模纠正：CRAH 高 2000（不是 2500）；in-row CRAH 600×1200
 （沿墙 CRAH 1200×900）；机柜类别 IfcFurniture / USERDEFINED /
 "Rack"（不是 IfcBuildingElementProxy）。
@@ -378,15 +403,14 @@ x 从 1584.15 到 26000。干管范围规则：每根干管必须盖住本服务
 它查所有跨服务段对的三轴间隙（都 <300 毫米即候选）、标高、逐排覆盖
 与柱子。豁免只给预先列出的 6 对：托盘馈线 × 冷水西干管（间隙约
 171.7 毫米，每排最多 1 对）——这是本轮明确接受的残留，仍违反任务书
-300 毫米硬约束，预期官方计约 2 处违规；D01 类支管对子最多 3 对进
+300 毫米硬约束，预期官方计 1 处违规；D01 类支管对子最多 3 对进
 WARN。豁免 ≠ 合规：零违规要换拓扑（反向梳形），是下一轮的事，
 本轮不做。其他任何候选对子都必须消掉，不能靠“总数不超”蒙混。
-长度：正确几何的完整模型总长约 406,200 毫米（实测参考模型：
-托盘 130,760.5 / 母线 127,948 / 冷水 147,473.6，长度比约 0.642，
-预期得分约 0.63、带约 2 处违规；三家评审合并区间 0.57–0.64，
-中心 0.60–0.62——不要把乐观情形 0.632 当基准）。总长 400,000 毫米
-起步是正常的；长度轮只许做结构性缩短（主干、并行段、删多余 tie），
-绝不许把 header 东端缩到机柜服务范围之外——逐柜门禁一破就回退。
+长度：本轮离线验证模型总长 396,541.8 毫米（托盘 128,673 / 母线
+120,728 / 冷水 147,140.8，长度比约 0.657，预期得分约 0.6515、带
+1 处违规）。总长 400,000 毫米起步是正常的；长度轮只许做结构性缩短
+（主干、并行段、删多余 tie），绝不许把 header 东端缩到机柜服务
+范围之外——逐柜门禁一破就回退。
 验收（五项全过才算数）：① 逐柜缺失 0/128（cabinet_gate）；② 每排每服务
 覆盖 ≥80%（conn_gate，内部预警线 81%，最低那排单独复核）；③ SEP 0、
 CHW 1 个网络；④ 净空门禁 PASS（候选 0，豁免 ≤6、支管 WARN ≤3）；
@@ -1377,11 +1401,11 @@ class Agent:
       # follow immediately after them (run 21: length is the only big
       # loss left once the hard constraints pass), then the run-23
       # measured patches (the exact CHW breaks and D01 clashes, verified
-      # offline), then the run-32 cabinet guidance (official 128 cabinets, tray_y moved north, clearance gate, every cabinet fully
+      # offline), then the run-33 cabinet guidance (official 128 cabinets, busway trunk narrowed, trunk ends trimmed, every cabinet fully
       # served by tray and busway, computed from the rack positions —
       # the run-29 frozen model is gone, the agent generates its own),
       # still ahead of the worker prompt itself.
-      prompt = WORKER_HARD_RULES + LENGTH_RULES + RUN23_PATCHES + RUN32_CABINET_GUIDANCE + prompt
+      prompt = WORKER_HARD_RULES + LENGTH_RULES + RUN23_PATCHES + RUN33_CABINET_GUIDANCE + prompt
     if "ifc" in instr or is_routing:
       # Routing tasks produce IFC models, so they need the validation
       # snippet even when the instruction never says "IFC".
