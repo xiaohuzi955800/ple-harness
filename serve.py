@@ -235,7 +235,7 @@ WORKER_HARD_RULES = """【最高优先级硬规则 - 必须严格遵守】
 2. solution.py 必须完全自包含：所有数字写成字面量，运行时禁止 open() 任何外部文件（包括 ground_truth.json）。
 3. 写完 solution.py 后，必须立刻在空目录测试它能否独立生成 model.ifc。
 4. 只有当独立生成的 model.ifc 通过门禁后，才允许进入下一阶段。
-5. 禁止自己手写碰撞检查脚本。必须调用 /tmp/sep_gate.py、/tmp/conn_gate.py 和 /tmp/cabinet_gate.py，并在回复中引用它们输出的具体数字。
+5. 禁止自己手写碰撞检查脚本。必须调用 /tmp/sep_gate.py、/tmp/conn_gate.py、/tmp/cabinet_gate.py 和 /tmp/clearance_gate.py，并在回复中引用它们输出的具体数字。
 6. 如果门禁报了具体碰撞位置，修复时只改对应坐标，禁止重写整个文件。
 
 """
@@ -279,8 +279,8 @@ P0-2 D01 子图（整体改，一次改完，禁止逐段改）：第 22 轮的 
 • tray WestTrunk × tray Feeder 重叠 [54, 600, 127] mm：把 tray 主干在 x 方向收窄 54 mm（西侧面从 x=100 移到 x=154），Feeder（x 27..154）不动，与主干对接；主干东侧面保持在 x=700，6 行 header 起点不动。注意：不要把 Feeder 本身缩短到 73 mm——水平 tray 段两个水平方向都必须 ≥125 mm，否则会触发门禁的截面方向检查。
 • tray Row-D header × CHW Drop-D01 重叠 [168.3, 148.1, 127] mm：只把 D 行的 tray header 向南移 300 mm（不要动其它行的 header），让 D01 drop 从它旁边通过。
 • CHW Row-D header × CHW Branch-D01 重叠 [168.3, 84.1, 168.3] mm：把 Branch-D01 缩短 84.1 mm，让它停在 CHW Row-D header 的南表面（y=11291），不要做到 header 中心线。
-改完立即重跑 /tmp/sep_gate.py、/tmp/conn_gate.py 和 /tmp/cabinet_gate.py，确认 SEP=0、CHW 仍为 1 个网络且逐柜缺失为 0。
-P1-1 长度（P0 全部通过后再做）：删掉北环线 CHW-NorthPerimeter（已验证免费：省 24,916 mm，覆盖和连通不变）；南环线 CHW-SouthPerimeter 必须保留（它桥接着 4 个 drop：CHW-Drop-CRAH-01/02/03/04，删掉会让 CHW 从 7 个网络变成 10 个）。缩短行 header 绝不许缩到机柜服务范围之外（header 必须盖住每排最东机柜的东沿，见第 30 轮指引），改完必须重跑 /tmp/conn_gate.py 和 /tmp/cabinet_gate.py 并确认每行每种服务覆盖 ≥80% 且逐柜缺失为 0，否则回退。
+改完立即重跑 /tmp/sep_gate.py、/tmp/conn_gate.py、/tmp/cabinet_gate.py 和 /tmp/clearance_gate.py，确认 SEP=0、CHW 仍为 1 个网络、逐柜缺失为 0 且净空门禁 PASS。
+P1-1 长度（P0 全部通过后再做）：删掉北环线 CHW-NorthPerimeter（已验证免费：省 24,916 mm，覆盖和连通不变）；南环线 CHW-SouthPerimeter 必须保留（它桥接着 4 个 drop：CHW-Drop-CRAH-01/02/03/04，删掉会让 CHW 从 7 个网络变成 10 个）。缩短行 header 绝不许缩到机柜服务范围之外（header 必须盖住每排最东机柜的东沿，见第 32 轮指引），改完必须重跑 /tmp/conn_gate.py、/tmp/cabinet_gate.py 和 /tmp/clearance_gate.py 并确认每行每种服务覆盖 ≥80%、逐柜缺失为 0 且净空门禁 PASS，否则回退。
 
 """
 
@@ -300,25 +300,62 @@ P1-1 长度（P0 全部通过后再做）：删掉北环线 CHW-NorthPerimeter�
 # A+B east-end table built on the fitted lengths is void on B/F, which
 # read 81.8%, not 82%, under the corrected gate.) P0 is untouched.
 
-RUN31_CABINET_GUIDANCE = """
-第 31 轮：本轮只修一件事，回到上一轮之前那套生成逻辑，用官方 128 台机柜
-重新生成，补上一步的三个错。上一轮失败：agent 从零重建、机柜集合
-自己定了（不是官方数）、冷水排头延到了排端、母线与冷水只差 132 毫米。
+RUN32_CABINET_GUIDANCE = """
+第 32 轮：本轮只修两件事，上一轮的违规率与长度。上一轮失败：三服务
+全放头顶同一走廊（托盘 2950、母线 2780、冷水 2600，y 只差 ±300），
+排头重叠处间隙只剩 23 / 181.7 / 11.7 毫米，违规率 0.0886 恶化到
+0.2439；冷水排头又延到了排端（多走 20,400 毫米），总长 421,757 毫米。
 本轮不追任何旧分数——此前最高的分数是在错误模型上算出来的
 （机柜数不对、CRAH 高度建错），不是目标。
 官方机柜 128 台（A-601 机柜表 + A-101 bay 序列，不许自行布柜）：
 每排数量 A 22、B 23、C 18、D 23、E 22、F 20；每排是不同宽度 bay
-的序列，自西端累加宽度定位，不是 600 毫米等距填充；800 宽分配柜
+的序列，自西端累加宽度定位，不是 600 毫米等距填充；bay 宽度累加时
+不要取整（上一轮 12 台机柜 x0 偏了 +30 毫米）；800 宽分配柜
 （N1）共 9 台，位置是 A08、B10/B11、C10、D08/D09、E10、F10/F11；
 虚线备用位不计入；每排被一条横向通道打断，通道东沿各排共用。
 各排东沿：A 19200、B 19800、C 19400、D 19800、E 19200、F 20200。
 机柜服务规则（逐柜门禁按此点名）：
 每台官方机柜的整个 x 范围 [x0, x1] 都要被该排托盘 header 和母线
 header 盖住，C1 柜 600 宽、N1 柜 800 宽，只盖到中心不算。
-冷水排头只到该排最东 in-row CRAH，不许延到排端：最东 CRAH 中心
-A 15900、B 16500、C 14900、D 16500、E 15900、F 17500。
-叠放间距：母线与冷水之间、任何两层叠放走线之间至少 300 毫米
-（上一轮只留 132 毫米，7 处违规）。
+冷水排头只到该排最东 in-row CRAH，不许延到排端：目标是最东 CRAH
+中心 x，A 15900、B 16500、C 14900、D 16500、E 15900、F 17500；
++250 毫米只是容差，不是目标，绝不许以此为由延到排端。
+分层（上一轮全放头顶是错的，三层叠起来要 742 毫米，头顶带只有
+515 毫米）：托盘头顶 z=2940，母线下地板 z=−600，冷水头顶 z=2600。
+托盘 y（新值，钉死）：A 3746、B 6746、C 9936、D 12146、E 14546、
+F 18336。托盘与冷水排头的边间隙：A/B/D/E 排 320.35 毫米、C/F 排
+310.35 毫米——300 毫米规则适用于每一对服务：任意两段不同服务
+之间至少 300 毫米（一轴上），上一轮排头重叠处只剩 23 / 181.7 /
+11.7 毫米，C/F 只隔 74.35 毫米，三轴间隙都 <300，是违规。托盘北移后
+重查：柱子、北侧墙体/设备、覆盖、下引线与支管长度。
+冷水排头 y：A 3000、B 6000、C 9200、D 11400、E 13800、F 17600
+（C/F 排头偏移到 9200/17600 是为了躲开 y=8370/16758 的柱子）。
+母线排头 y = 排中心线：A 3000、B 6000、C 8400、D 11400、E 13800、
+F 16800。
+柱子钉死在 gt 位置：x 8442/16808/25213，y 8370/16758，600×600，
+高 0–3600——上一轮柱子 y 建在 7200/15400 是错的，C/F 排头穿柱而过。
+CRAH 位置：x 用 bay 中心（A 4500/9500/15900，B 4500/9700/16500，
+C 3900/9300/14900，D 4500/9700/16500，E 4500/9500/15900，
+F 4500/9300/17500）——gt 的 x 有约 30 毫米测量误差，照 gt x 建会
+与相邻机柜重叠 28 毫米、SEP 失败；y 用 gt 值（D01 在 y=11011，
+偏离 D 中心线 389 毫米，它那根支管必须单建）。
+喷淋 460 毫米规则：喷淋挡板平面 3575 毫米，任何头顶段顶 ≤3115
+毫米（托盘 2940 → 顶 3067，离挡板 508 毫米，余量 48 毫米）；
+下地板段顶 ≤−300 毫米（母线 −600 → 顶 −453）；任何段不得占据
+楼板带 z −300..0（母线没有立管：它进下地板就一直待在下地板，
+不升到 CRAH，也不需要 PDU 立管）。
+冷水干管 x=1500（馈线长 215.85 毫米；干管放 x=1600 时馈线只剩
+115.85 毫米，比管径还短，SEP 门禁会误报）；南侧环管 y=468，
+x 从 1584.15 到 26000。干管范围规则：每根干管必须盖住本服务
+全部六排的馈线/排头——托盘干管北端 ≥18677.5 毫米（F 托盘移到
+18336 后，干管只到 17800 会断开 F 托盘馈线，CONN 失败）。
+支管表（全部计入总长）：C 排 3 根（737.85/735.85/719.85 毫米，
+从 CRAH 到冷水排头 9200）、F 排 3 根（750.85/740.85/744.85 毫米，
+到冷水排头 17600）、D01 一根（304.85 毫米，从 y=11011 到排头
+11400）、CRAH-01 一根（179.85 毫米，从 x=1236 向东到干管西面
+1415.85——干管在 x=1500 时这个长度才是 179.85，干管挪了它也得改）。
+6 根 C/F 支管合计约 4,430 毫米（平均约 738 毫米），不是单根
+4,430 毫米。CRAH-02/03/04 的下引线直接碰到南侧环管，不用支管。
 建模纠正：CRAH 高 2000（不是 2500）；in-row CRAH 600×1200
 （沿墙 CRAH 1200×900）；机柜类别 IfcFurniture / USERDEFINED /
 "Rack"（不是 IfcBuildingElementProxy）。
@@ -337,14 +374,26 @@ A 15900、B 16500、C 14900、D 16500、E 15900、F 17500。
 它按官方 128 台逐个点名：缺失的机柜名、中心 x、托盘/母线各缺多少毫米。
 按它点名的位置去修：把那排的 header 延长到缺失机柜的东沿（或西沿），
 不要重写整个文件。修完重跑门禁，缺失必须归零。
-长度：正确几何的完整模型总长约 411,600 mm（长度比约 0.633），
-总长 400,000 mm 起步是正常的；长度轮只许做结构性缩短（主干、并行段、
-删多余 tie），绝不许把 header 东端缩到机柜服务范围之外——逐柜门禁
-一破就回退。
-验收（四项全过才算数）：① 逐柜缺失 0/128（cabinet_gate）；② 每排每服务
-覆盖 ≥80%（conn_gate）；③ SEP 0、CHW 1 个网络；④ 交付的 solution.py
-与 model.ifc 就是最后一轮门禁测过的那两个文件（哈希绑定在报告里）。
-改完跑 /tmp/sep_gate.py、/tmp/conn_gate.py 和 /tmp/cabinet_gate.py。
+净空门禁：/tmp/clearance_gate.py（第六道门禁，失败即停）。
+它查所有跨服务段对的三轴间隙（都 <300 毫米即候选）、标高、逐排覆盖
+与柱子。豁免只给预先列出的 6 对：托盘馈线 × 冷水西干管（间隙约
+171.7 毫米，每排最多 1 对）——这是本轮明确接受的残留，仍违反任务书
+300 毫米硬约束，预期官方计约 2 处违规；D01 类支管对子最多 3 对进
+WARN。豁免 ≠ 合规：零违规要换拓扑（反向梳形），是下一轮的事，
+本轮不做。其他任何候选对子都必须消掉，不能靠“总数不超”蒙混。
+长度：正确几何的完整模型总长约 406,200 毫米（实测参考模型：
+托盘 130,760.5 / 母线 127,948 / 冷水 147,473.6，长度比约 0.642，
+预期得分约 0.63、带约 2 处违规；三家评审合并区间 0.57–0.64，
+中心 0.60–0.62——不要把乐观情形 0.632 当基准）。总长 400,000 毫米
+起步是正常的；长度轮只许做结构性缩短（主干、并行段、删多余 tie），
+绝不许把 header 东端缩到机柜服务范围之外——逐柜门禁一破就回退。
+验收（五项全过才算数）：① 逐柜缺失 0/128（cabinet_gate）；② 每排每服务
+覆盖 ≥80%（conn_gate，内部预警线 81%，最低那排单独复核）；③ SEP 0、
+CHW 1 个网络；④ 净空门禁 PASS（候选 0，豁免 ≤6、支管 WARN ≤3）；
+⑤ 交付的 solution.py 与 model.ifc 就是最后一轮门禁测过的那两个文件
+（哈希绑定在报告里）。
+改完跑 /tmp/sep_gate.py、/tmp/conn_gate.py、/tmp/cabinet_gate.py
+和 /tmp/clearance_gate.py。
 """
 
 WORKER = SYSTEM.replace(
@@ -373,7 +422,7 @@ separation, entry distance, coverage) in your reply; a PASS that does not mentio
 collision check that printed a count but measured no geometry is a failed measurement, not a pass. Re-run \
 output/solution.py yourself so the deliverable regenerates. If everything holds, reply with \
 the single word PASS and nothing else. Otherwise reply with a numbered list of the gaps, each specific enough to \
-fix. When the task involves routing, re-run the harness gate scripts yourself (python3 /tmp/sep_gate.py, python3 /tmp/conn_gate.py and python3 /tmp/cabinet_gate.py from the task directory) and quote their output — a PASS that does not quote the gate \
+fix. When the task involves routing, re-run the harness gate scripts yourself (python3 /tmp/sep_gate.py, python3 /tmp/conn_gate.py, python3 /tmp/cabinet_gate.py and python3 /tmp/clearance_gate.py from the task directory) and quote their output — a PASS that does not quote the gate \
 scripts' numbers is not a pass. Never write your own bbox clash script to check collisions: ifcopenshell.geom \
 returns coordinates in metres, so a 2 mm threshold tested against its coordinates is really a 2000 mm threshold \
 and always reports 0 clashes — on a real run exactly such a script reported 0 while the gate measured 92. You have about {minutes} minutes for this checking step."""
@@ -594,7 +643,7 @@ model failed the separation gate on sprinkler clearance alone.
 self-check from that file (segment count and total length per service, entry distance, per-row coverage, CRAH \
 reach) and paste its output in your summary. A route you did not measure is a route you did not build.
 - **Check clashes and connectivity with the harness's own gate scripts — never with a script you write.** \
-Run `python3 /tmp/sep_gate.py`, `python3 /tmp/conn_gate.py` and `python3 /tmp/cabinet_gate.py` from the task directory and quote their output \
+Run `python3 /tmp/sep_gate.py`, `python3 /tmp/conn_gate.py`, `python3 /tmp/cabinet_gate.py` and `python3 /tmp/clearance_gate.py` from the task directory and quote their output \
 in your summary; their numbers are the ones that count, and your summary must not claim a clash count, a \
 component count, or a coverage that contradicts them. Never write your own bbox clash script: \
 ifcopenshell.geom returns coordinates in METRES, so a 2 mm threshold tested against its coordinates is really \
@@ -602,7 +651,7 @@ a 2000 mm threshold and always reports 0 clashes — on a real run exactly such 
 gate measured 92, and the agent believed its own script. Never assert a clash count from zoning or placement \
 reasoning either: a self-check that prints "ALL GATES PASSED" from design intent, without a pairwise overlap \
 computation, is not a measurement.
-- **Keep your best model.** After every rewrite, run /tmp/sep_gate.py, /tmp/conn_gate.py and /tmp/cabinet_gate.py and write down \
+- **Keep your best model.** After every rewrite, run /tmp/sep_gate.py, /tmp/conn_gate.py, /tmp/cabinet_gate.py and /tmp/clearance_gate.py and write down \
 the clash count and the component counts. Whenever a rewrite improves them, copy output/solution.py to \
 /tmp/best_solution.py. If a rewrite makes the clash count worse without improving connectivity, restore the \
 best copy (cp /tmp/best_solution.py output/solution.py) and fix from there — never answer with a model that \
@@ -1328,11 +1377,11 @@ class Agent:
       # follow immediately after them (run 21: length is the only big
       # loss left once the hard constraints pass), then the run-23
       # measured patches (the exact CHW breaks and D01 clashes, verified
-      # offline), then the run-31 cabinet guidance (official 128 cabinets, every cabinet fully
+      # offline), then the run-32 cabinet guidance (official 128 cabinets, tray_y moved north, clearance gate, every cabinet fully
       # served by tray and busway, computed from the rack positions —
       # the run-29 frozen model is gone, the agent generates its own),
       # still ahead of the worker prompt itself.
-      prompt = WORKER_HARD_RULES + LENGTH_RULES + RUN23_PATCHES + RUN31_CABINET_GUIDANCE + prompt
+      prompt = WORKER_HARD_RULES + LENGTH_RULES + RUN23_PATCHES + RUN32_CABINET_GUIDANCE + prompt
     if "ifc" in instr or is_routing:
       # Routing tasks produce IFC models, so they need the validation
       # snippet even when the instruction never says "IFC".
@@ -3984,7 +4033,7 @@ def main():
 main()
 """
 CABINET_GATE_SCRIPT = """
-# 逐柜门禁脚本（第 31 次第 2 轮，离线版）。
+# 逐柜门禁脚本（第 32 次第 3 轮，离线版）。
 #
 # 核对官方 128 台机柜是否都在模型里、且每台都被托盘和母线 header
 # 在 x 方向上全覆盖。分母钉死 128 台——机柜集合来自题目输入
@@ -3992,6 +4041,16 @@ CABINET_GATE_SCRIPT = """
 # 不是模型自己带的数目。第 30 次的教训：只查模型自身机柜时，
 # agent 自定 119 台也能过关（0/119），官方 128 台里仍有 9 台
 # 从没建过、也没被服务。
+#
+# 第 32 轮改动（排头归排规则）：托盘/母线线段不再按“最近排中心线”
+# 归排——第 3 轮 tray 排头为躲 CHW 排头北移到离中心线 1536 mm
+# （C 9936、F 18336），离 D 排中心线（1464 mm）比离本排中心线
+# （1536 mm）还近，最近中心线会错分到 D 排。改按“最近 CHW 排头
+# y”归排：CHW 排头与本排 tray 是同一排的配对（tray–CHW 间距
+# ≤746 mm），而与邻排 CHW 排头至少差 1464 mm，归排不会错。
+# CHW 排头 y 从模型里现算（沿 X 长 >5000 mm 的 CHW 水平段，
+# 且离某排中心线 ≤1600 mm——南沿墙 y=468 不在此列）；某排没有
+# CHW 排头时回退到排中心线。
 #
 # 规则：
 #   机柜已服务 ⟺ 模型里有该官方机柜（位置对上）且该排托盘 header
@@ -4002,7 +4061,8 @@ CABINET_GATE_SCRIPT = """
 #   避免同一处位置偏差被重复罚两次）。
 #
 # 匹配容差：中心 x 差 ≤100 mm、宽度差 ≤50 mm、排中心线差 ≤600 mm。
-# 线段按 y 中心就近归入官方排（header 离中心线 ≤600 mm，排距 ≥2400 mm）。
+# 线段按最近 CHW 排头 y 归排（tray–CHW 配对间距 ≤746 mm，
+# 邻排 CHW 排头至少 1464 mm 远）。
 #
 # 退出：打印 CABINET_GATE: PASS / FAIL / SKIP。
 import glob, json, math, sys
@@ -4256,7 +4316,30 @@ def main():
         else:
             unassigned.append((name, cx, cy))
 
-    # 线段：只取托盘/母线（CHW 不归机柜），按 y 中心就近归入官方排。
+    # 线段：只取托盘/母线（CHW 不归机柜），按最近 CHW 排头 y 归排
+    # （第 32 轮：tray 排头离本排中心线可达 1536 mm，最近中心线
+    # 会错分；tray–CHW 配对间距 ≤746 mm，邻排 CHW 至少 1464 mm）。
+    # CHW 排头 y 从模型现算：沿 X 长 >5000 mm 的 CHW 水平段，且离
+    # 某排中心线 ≤1600 mm（南沿墙 y=468 不在此列）；某排没有 CHW
+    # 排头时回退到该排中心线。
+    chw_header_y = {}
+    chw_ys = []
+    for p, amin, amax in items:
+        if not p.is_a('IfcFlowSegment'):
+            continue
+        svc, _, _ = _classify(p)
+        if svc != 'chw':
+            continue
+        if amax[0] - amin[0] <= 5000:
+            continue
+        cy = (amin[1] + amax[1]) / 2.0
+        if min(abs(ROW_Y[r] - cy) for r in ROW_Y) <= 1600:
+            chw_ys.append(cy)
+    for row in OFFICIAL_RACKS:
+        if chw_ys:
+            chw_header_y[row] = min(chw_ys, key=lambda y: abs(y - ROW_Y[row]))
+        else:
+            chw_header_y[row] = ROW_Y[row]
     segs = {'tray': [], 'busway': []}  # row -> [(x0, x1)]
     fallback_n = 0
     for p, amin, amax in items:
@@ -4268,7 +4351,7 @@ def main():
         if via_fallback:
             fallback_n += 1
         cy = (amin[1] + amax[1]) / 2.0
-        row = min(ROW_Y, key=lambda r: abs(ROW_Y[r] - cy))
+        row = min(chw_header_y, key=lambda r: abs(chw_header_y[r] - cy))
         segs[svc].append((row, amin[0], amax[0]))
 
     unions = {}
@@ -4341,6 +4424,505 @@ def main():
 main()
 """
 CABINET_GATE_COMMAND = "python3 - <<'PYEOF'\n" + CABINET_GATE_SCRIPT + "\nPYEOF"
+
+CLEARANCE_GATE_SCRIPT = """
+# 净空门禁脚本（第 32 次第 3 轮，离线版）。
+#
+# 第 31 次的教训：指引写了“间距 ≥300 mm”“CHW 只到最东 CRAH”，
+# agent 两条都没照做——因为没有门禁在回合内拦。本门禁是第六道
+# 门禁（失败即停），查 300 mm 间隙与标高，补逐柜门禁不查的部分。
+#
+# 查三类东西（全部是任务书 / 提示词原文的硬约束）：
+#   1. 跨服务段对：任意两段不同服务的三轴间隙都 <300 mm 即候选
+#      （300 mm 规则适用于每一对服务，至少一轴 ≥300 才合格）。
+#      真实碰撞（三个轴都重叠 >2 mm）单独 FAIL。
+#      豁免只给预先列出的对子：tray 馈线 × CHW 西干管（间隙约
+#      171.7 mm，每排最多 1 对，总数 ≤6），按服务/排号/段角色识别，
+#      不按“馈线”整类放行；D01 类支管对子 ≤3 对进 WARN 白名单，
+#      超出即 FAIL。豁免 ≠ 合规：这几对仍违反任务书 300 mm 硬约束，
+#      是本轮明确接受的残留（预期官方计约 2 处），不是“通过”。
+#   2. 标高：头顶水平段底 ≥2600、顶 ≤3115（喷淋挡板 3575 mm，
+#      须低 460 mm）；下地板段顶 ≤−300；CHW 只在头顶（底 ≥0）；
+#      任何段不得占据楼板带 z −300..0（竖段穿楼板即 FAIL）。
+#   3. 逐排覆盖 ≥80%（内部预警线 81%）与 gt 柱子碰撞——覆盖口径与
+#      CONN 门禁一致（排带 ±2500 mm 内线段的 x 并集 / 官方排长）。
+#
+# 计数分开报：原始实体对数与按排归并数（同一管线拆段不重复计；
+# 拆段先按共线合并再配对）。段长与重叠面积只用于排查优先级，
+# 不决定放行。
+#
+# 退出：打印 CLEARANCE_GATE: PASS / FAIL / SKIP。
+import glob, json, math, sys
+
+try:
+    import ifcopenshell
+except Exception as exc:  # noqa: BLE001
+    print(f"CLEARANCE_GATE: SKIP (ifcopenshell unavailable: {exc})")
+    sys.exit(0)
+
+ROW_Y = {"A": 3000, "B": 6000, "C": 8400, "D": 11400, "E": 13800, "F": 16800}
+# 官方排（x 起点，排长）：机柜口径，与第 31 轮指引一致。
+OFFICIAL_ROW = {"A": (1825, 17400), "B": (1825, 18000), "C": (1825, 17600),
+                "D": (1787, 18000), "E": (1825, 17400), "F": (1825, 18400)}
+REACH_MM = 2500.0
+GAP_MM = 300.0
+OVERHEAD_MIN = 2600.0
+OVERHEAD_MAX_TOP = 3115.0   # 喷淋挡板 3575 mm − 460 mm
+UNDERFLOOR_MAX_TOP = -300.0
+SLAB_BAND = (-300.0, 0.0)
+EXEMPT_Z = (150.0, 200.0)   # tray 馈线 × CHW 干管的预期间隙 171.7 mm
+MAX_EXEMPT = 6              # 每排最多 1 对
+MAX_BRANCH_WARN = 3         # D01 类支管对子
+CLASH_TOL = 2.0
+# gt 柱子（8442/16808/25213 × 8370/16758，600×600，高 0–3600）。
+GT_COLUMNS = [(8442, 8370), (16808, 8370), (25213, 8370),
+              (8442, 16758), (16808, 16758), (25213, 16758)]
+
+
+def _v(p):
+    return (float(p[0]), float(p[1]), float(p[2]))
+
+
+def _norm(v):
+    n = math.sqrt(sum(x * x for x in v)) or 1.0
+    return tuple(x / n for x in v)
+
+
+def _cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0])
+
+
+def _add(a, b):
+    return tuple(x + y for x, y in zip(a, b))
+
+
+def _sub(a, b):
+    return tuple(x - y for x, y in zip(a, b))
+
+
+def _scale(v, s):
+    return tuple(x * s for x in v)
+
+
+def _dot(a, b):
+    return sum(x * y for x, y in zip(a, b))
+
+
+def _matvec(cols, v):
+    return tuple(sum(cols[j][i] * v[j] for j in range(3)) for i in range(3))
+
+
+def _axis_frame(ap):
+    loc = _v(ap.Location.Coordinates) if getattr(ap, 'Location', None) else (0.0, 0.0, 0.0)
+    z = _norm(_v(ap.Axis.DirectionRatios)) if getattr(ap, 'Axis', None) else (0.0, 0.0, 1.0)
+    x = _norm(_v(ap.RefDirection.DirectionRatios)) if getattr(ap, 'RefDirection', None) else (1.0, 0.0, 0.0)
+    y = _norm(_cross(z, x))
+    x = _norm(_cross(y, z))
+    return loc, x, y, z
+
+
+def _world_frame(pl):
+    origin, x, y, z = (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)
+    chain, cur = [], pl
+    while cur is not None:
+        chain.append(cur)
+        cur = getattr(cur, 'PlacementRelTo', None)
+    for p in reversed(chain):
+        loc, px, py, pz = _axis_frame(p.RelativePlacement)
+        origin = _add(origin, _matvec((x, y, z), loc))
+        x, y, z = _matvec((x, y, z), px), _matvec((x, y, z), py), _matvec((x, y, z), pz)
+    return origin, x, y, z
+
+
+def _profile_bbox(prof):
+    if prof.is_a('IfcRectangleProfileDef'):
+        cx, cy = 0.0, 0.0
+        if getattr(prof, 'Position', None) and getattr(prof.Position, 'Location', None):
+            c = prof.Position.Location.Coordinates
+            cx, cy = float(c[0]), float(c[1])
+        xd, yd = float(prof.XDim), float(prof.YDim)
+        return (cx - xd / 2, cx + xd / 2), (cy - yd / 2, cy + yd / 2)
+    if prof.is_a('IfcArbitraryClosedProfileDef'):
+        pts = prof.OuterCurve.Points
+        xs = [float(p.Coordinates[0]) for p in pts]
+        ys = [float(p.Coordinates[1]) for p in pts]
+        return (min(xs), max(xs)), (min(ys), max(ys))
+    return (-0.5, 0.5), (-0.5, 0.5)
+
+
+def _box(product):
+    if getattr(product, 'ObjectPlacement', None) is None:
+        return None
+    if getattr(product, 'Representation', None) is None:
+        return None
+    try:
+        origin, x, y, z = _world_frame(product.ObjectPlacement)
+    except Exception:
+        return None
+    for rep in product.Representation.Representations:
+        for item in rep.Items:
+            if not item.is_a('IfcExtrudedAreaSolid'):
+                continue
+            if getattr(item, 'Position', None):
+                sloc, sx, sy, sz = _axis_frame(item.Position)
+                origin = _add(origin, _matvec((x, y, z), sloc))
+                x, y, z = (_matvec((x, y, z), sx), _matvec((x, y, z), sy),
+                           _matvec((x, y, z), sz))
+            (x0, x1), (y0, y1) = _profile_bbox(item.SweptArea)
+            dx, dy = (x1 - x0) / 2.0, (y1 - y0) / 2.0
+            cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+            depth = float(item.Depth)
+            ed = _matvec((x, y, z), _norm(_v(item.ExtrudedDirection.DirectionRatios)))
+            centre = _add(origin, _add(_add(_scale(x, cx), _scale(y, cy)),
+                                        _scale(ed, depth / 2.0)))
+            return centre, [(x, dx), (y, dy), (ed, depth / 2.0)]
+    return None
+
+
+def _aabb(centre, axes):
+    ext = [0.0, 0.0, 0.0]
+    for d, half in axes:
+        for i in range(3):
+            ext[i] += abs(d[i]) * half
+    return tuple(centre[i] - ext[i] for i in range(3)), tuple(centre[i] + ext[i] for i in range(3))
+
+
+def _normalize_objecttype(raw):
+    return ''.join((raw or '').strip().casefold().split()).replace('-', '').replace('_', '')
+
+
+def _name_service(name):
+    text = (name or '').lower()
+    if 'busway' in text:
+        return 'busway'
+    if 'tray' in text:
+        return 'tray'
+    if 'chw' in text or 'pipe' in text or 'chilled' in text:
+        return 'chw'
+    return None
+
+
+_OBJECT_TYPES = {'cabletray': 'tray', 'busway': 'busway', 'chw': 'chw', 'chwpipe': 'chw'}
+
+
+def _classify(product):
+    norm = _normalize_objecttype(product.ObjectType)
+    if norm in _OBJECT_TYPES:
+        return _OBJECT_TYPES[norm], False, None
+    for keyword, svc in (('busway', 'busway'), ('tray', 'tray'),
+                         ('chw', 'chw'), ('pipe', 'chw'), ('chilled', 'chw')):
+        if keyword in norm:
+            return svc, False, None
+    svc = _name_service(product.Name)
+    if svc is not None:
+        return svc, True, None
+    return None, False, 'unclassified'
+
+
+def _gap_1d(a0, a1, b0, b1):
+    return max(b0 - a1, a0 - b1, 0.0)
+
+
+def _overlap_1d(a0, a1, b0, b1):
+    return min(a1, b1) - max(a0, b0)
+
+
+def _union(intervals):
+    ivs = sorted((a, b) for a, b in intervals if b > a)
+    out = []
+    for a, b in ivs:
+        if out and a <= out[-1][1] + 0.5:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out
+
+
+def _is_feeder(name, a):
+    # tray 馈线：名字含 Feed，或沿 X 的短段（x 长 <2000，y 幅 >500）。
+    if 'feed' in (name or '').lower():
+        return True
+    lx, ly = a[1] - a[0], a[3] - a[2]
+    return lx < 2000 and ly > 500 and lx >= ly
+
+
+def _is_west_trunk(name, svc, a):
+    # CHW 西干管：名字含 WestTrunk，或沿 Y 的长段（y 长 >5000，x 在西侧）。
+    if 'westtrunk' in (name or '').lower():
+        return True
+    lx, ly = a[1] - a[0], a[3] - a[2]
+    cx = (a[0] + a[1]) / 2.0
+    return svc == 'chw' and ly > 5000 and lx < 500 and cx < 2000
+
+
+def _merge_collinear(segs):
+    # 同一管线拆段时避免重复计数：把共线且相接/重叠的同服务段合并。
+#
+#     只合并沿 X（或沿 Y）的段：其余两轴区间相同、长轴区间相接
+#     （间隙 ≤0.5 mm）或重叠。返回合并后的段列表。
+#
+    out = []
+    for s in sorted(segs, key=lambda s: (s[1], s[0])):
+        placed = False
+        for i, t in enumerate(out):
+            if s[1] != t[1]:
+                continue
+            a, b = s[2], t[2]
+            lx_a, ly_a, lz_a = a[1] - a[0], a[3] - a[2], a[5] - a[4]
+            lx_b, ly_b, lz_b = b[1] - b[0], b[3] - b[2], b[5] - b[4]
+            if lx_a >= ly_a and lx_a >= lz_a and lx_b >= ly_b and lx_b >= lz_b:
+                if (abs(a[2] - b[2]) < 0.5 and abs(a[3] - b[3]) < 0.5
+                        and abs(a[4] - b[4]) < 0.5 and abs(a[5] - b[5]) < 0.5
+                        and _gap_1d(a[0], a[1], b[0], b[1]) <= 0.5):
+                    m = (t[0] + "+" + s[0], t[1],
+                         (min(a[0], b[0]), max(a[1], b[1]), a[2], a[3], a[4], a[5]))
+                    out[i] = m
+                    placed = True
+                    break
+            elif ly_a >= lx_a and ly_a >= lz_a and ly_b >= lx_b and ly_b >= lz_b:
+                if (abs(a[0] - b[0]) < 0.5 and abs(a[1] - b[1]) < 0.5
+                        and abs(a[4] - b[4]) < 0.5 and abs(a[5] - b[5]) < 0.5
+                        and _gap_1d(a[2], a[3], b[2], b[3]) <= 0.5):
+                    m = (t[0] + "+" + s[0], t[1],
+                         (a[0], a[1], min(a[2], b[2]), max(a[3], b[3]), a[4], a[5]))
+                    out[i] = m
+                    placed = True
+                    break
+        if not placed:
+            out.append(s)
+    return out
+
+
+def main():
+    files = sorted(glob.glob('output/**/*.ifc', recursive=True))
+    if not files:
+        print("CLEARANCE_GATE: SKIP (no .ifc files under output/)")
+        return
+    model = ifcopenshell.open(files[0])
+
+    gt_rows = []
+    try:
+        with open('ground_truth.json') as f:
+            gt = json.load(f)
+        gt_rows = gt.get('rows') or []
+    except Exception:
+        gt_rows = []
+
+    items = []
+    for p in model.by_type("IfcProduct"):
+        b = _box(p)
+        if b is None:
+            continue
+        amin, amax = _aabb(*b)
+        items.append((p, amin, amax))
+
+    segs = []  # (name, svc, aabb)
+    fallback_n = 0
+    for p, amin, amax in items:
+        if not p.is_a('IfcFlowSegment'):
+            continue
+        svc, via_fallback, _ = _classify(p)
+        if svc is None:
+            continue
+        if via_fallback:
+            fallback_n += 1
+        # 扁平 AABB：(x0, x1, y0, y1, z0, z1) —— 本脚本全部索引都按此口径。
+        aabb = (amin[0], amax[0], amin[1], amax[1], amin[2], amax[2])
+        segs.append((p.Name or p.is_a(), svc, aabb))
+    if not segs:
+        print("CLEARANCE_GATE: SKIP (no route segments in the model)")
+        return
+    print(f"CLEARANCE segments: {len(segs)}")
+
+    # CHW 排头 y（与逐柜门禁同一口径）：沿 X 长 >5000 mm 的 CHW 水平段，
+    # 且离某排中心线 ≤1600 mm；某排没有时回退到排中心线。
+    chw_header_y = {}
+    chw_ys = []
+    for name, svc, a in segs:
+        if svc != 'chw':
+            continue
+        if a[1] - a[0] <= 5000:
+            continue
+        cy = (a[2] + a[3]) / 2.0
+        if min(abs(ROW_Y[r] - cy) for r in ROW_Y) <= 1600:
+            chw_ys.append(cy)
+    for row in ROW_Y:
+        chw_header_y[row] = (min(chw_ys, key=lambda y: abs(y - ROW_Y[row]))
+                             if chw_ys else ROW_Y[row])
+
+    def row_of(a):
+        cy = (a[2] + a[3]) / 2.0
+        return min(chw_header_y, key=lambda r: abs(chw_header_y[r] - cy))
+
+    def pair_row(a, b):
+        # 对子的排：取 y 幅较小的那段（排头/馈线）；长干管的中心 y
+        # 没有排意义（西干管中心 y 约 9176，会把全部交叉都算成 C 排）。
+        pick = a if (a[3] - a[2]) <= (b[3] - b[2]) else b
+        return row_of(pick)
+
+    merged = _merge_collinear(segs)
+    print(f"CLEARANCE merged segments: {len(merged)} "
+          f"(split runs joined: {len(segs) - len(merged)})")
+
+    failures = []   # (svc1, svc2, desc, row)
+    clashes = []
+    exempt = []     # (desc, row)
+    branch_warn = []
+    for i in range(len(merged)):
+        for j in range(i + 1, len(merged)):
+            n1, s1, a = merged[i]
+            n2, s2, b = merged[j]
+            if s1 == s2:
+                continue
+            gx = _gap_1d(a[0], a[1], b[0], b[1])
+            gy = _gap_1d(a[2], a[3], b[2], b[3])
+            gz = _gap_1d(a[4], a[5], b[4], b[5])
+            ox = _overlap_1d(a[0], a[1], b[0], b[1])
+            oy = _overlap_1d(a[2], a[3], b[2], b[3])
+            oz = _overlap_1d(a[4], a[5], b[4], b[5])
+            if ox > CLASH_TOL and oy > CLASH_TOL and oz > CLASH_TOL:
+                clashes.append(f"{s1} {n1} x {s2} {n2} "
+                               f"(overlap {ox:.0f}x{oy:.0f}x{oz:.0f} mm)")
+                continue
+            if gx < GAP_MM and gy < GAP_MM and gz < GAP_MM:
+                row = pair_row(a, b)
+                desc = (f"{s1} {n1} x {s2} {n2} "
+                        f"(gx={gx:.1f} gy={gy:.1f} gz={gz:.1f})")
+                # 豁免：tray 馈线 × CHW 西干管，z 间隙在预期带内。
+                is_ex = False
+                for (sn, ss, sa), (tn, ts, ta) in (((n1, s1, a), (n2, s2, b)),
+                                                   ((n2, s2, b), (n1, s1, a))):
+                    if (ss == 'tray' and ts == 'chw'
+                            and _is_feeder(sn, sa) and _is_west_trunk(tn, ts, ta)
+                            and EXEMPT_Z[0] <= gz <= EXEMPT_Z[1]):
+                        is_ex = True
+                if is_ex:
+                    exempt.append((desc, row))
+                elif 'branch' in (n1 or '').lower() or 'branch' in (n2 or '').lower():
+                    branch_warn.append((s1, s2, desc, row))
+                else:
+                    failures.append((s1, s2, desc, row))
+    # 豁免 cap：每排最多 1 对、总数 ≤6；超出部分算失败。
+    kept_exempt = []
+    seen_rows = set()
+    for desc, row in exempt:
+        if row in seen_rows or len(kept_exempt) >= MAX_EXEMPT:
+            failures.append(('tray', 'chw', desc + " [exempt cap exceeded]", row))
+        else:
+            seen_rows.add(row)
+            kept_exempt.append((desc, row))
+    exempt = kept_exempt
+    # 支管 WARN cap：≤3 对，超出算失败。
+    if len(branch_warn) > MAX_BRANCH_WARN:
+        for s1, s2, desc, row in branch_warn[MAX_BRANCH_WARN:]:
+            failures.append((s1, s2, desc + " [branch WARN cap exceeded]", row))
+        branch_warn = branch_warn[:MAX_BRANCH_WARN]
+
+    merged_fail = {(tuple(sorted((s1, s2))), row) for s1, s2, _, row in failures}
+    print(f"CLEARANCE candidates: {len(failures)} "
+          f"(raw) / {len(merged_fail)} (per-row merged)")
+    print(f"CLEARANCE exempt: {len(exempt)} feeder x west-trunk (WARN, "
+          "residual 300 mm violation, not compliance)")
+    for desc, _ in exempt:
+        print(f"  CLEARANCE WARN exempt: {desc}")
+    print(f"CLEARANCE branch WARN: {len(branch_warn)} (cap {MAX_BRANCH_WARN})")
+    for _, _, desc, _ in branch_warn:
+        print(f"  CLEARANCE WARN branch: {desc}")
+    for _, _, desc, _ in failures:
+        print(f"  CLEARANCE FAIL pair: {desc}")
+    for c in clashes:
+        print(f"  CLEARANCE FAIL clash: {c}")
+
+    # ---- 标高硬查 ----
+    elev_fail = []
+    for name, svc, a in segs:
+        lx, ly, lz = a[1] - a[0], a[3] - a[2], a[5] - a[4]
+        z0, z1 = a[4], a[5]
+        if z1 <= 0:
+            if z1 > UNDERFLOOR_MAX_TOP:
+                elev_fail.append(f"{svc} {name} underfloor top {z1:.0f} "
+                                 f"> {UNDERFLOOR_MAX_TOP:.0f}")
+        elif lz >= lx and lz >= ly:
+            if z1 > OVERHEAD_MAX_TOP:
+                elev_fail.append(f"{svc} {name} vertical top {z1:.0f} "
+                                 f"> {OVERHEAD_MAX_TOP:.0f}")
+        else:
+            if z0 < OVERHEAD_MIN:
+                elev_fail.append(f"{svc} {name} overhead bottom {z0:.0f} "
+                                 f"< {OVERHEAD_MIN:.0f}")
+            if z1 > OVERHEAD_MAX_TOP:
+                elev_fail.append(f"{svc} {name} overhead top {z1:.0f} "
+                                 f"> {OVERHEAD_MAX_TOP:.0f}")
+        if svc == 'chw' and z0 < 0:
+            elev_fail.append(f"chw {name} below floor (z0 {z0:.0f})")
+        if not (z1 <= SLAB_BAND[0] or z0 >= SLAB_BAND[1]):
+            elev_fail.append(f"{svc} {name} occupies slab band "
+                             f"z {z0:.0f}..{z1:.0f}")
+    for e in elev_fail:
+        print(f"  CLEARANCE FAIL elevation: {e}")
+
+    # ---- gt 柱子硬查 ----
+    col_fail = []
+    for name, svc, a in segs:
+        for ccx, ccy in GT_COLUMNS:
+            if (_overlap_1d(a[0], a[1], ccx - 300, ccx + 300) > CLASH_TOL
+                    and _overlap_1d(a[2], a[3], ccy - 300, ccy + 300) > CLASH_TOL
+                    and _overlap_1d(a[4], a[5], 0, 3600) > CLASH_TOL):
+                col_fail.append(f"{svc} {name} hits gt column "
+                                f"({ccx},{ccy})")
+                break
+    for e in col_fail:
+        print(f"  CLEARANCE FAIL column: {e}")
+
+    # ---- 逐排覆盖（与 CONN 门禁同一口径）----
+    cov_fail = []
+    cov_warn = []
+    if gt_rows:
+        for r in gt_rows:
+            row = r.get('id')
+            if row not in OFFICIAL_ROW:
+                continue
+            y0, y1 = r.get('y_band') or (ROW_Y[row] - 600, ROW_Y[row] + 600)
+            x_start, rlen = OFFICIAL_ROW[row]
+            for svc in ('tray', 'busway', 'chw'):
+                ivs = []
+                for _, s, a in segs:
+                    if s != svc:
+                        continue
+                    if _overlap_1d(a[2], a[3], y0 - REACH_MM, y1 + REACH_MM) <= 0:
+                        continue
+                    ivs.append((max(a[0], x_start), min(a[1], x_start + rlen)))
+                span = sum(b - a for a, b in _union(ivs))
+                cov = span / rlen * 100.0 if rlen else 0.0
+                tag = f"row {row} {svc} coverage {cov:.1f}%"
+                print(f"  CLEARANCE {tag}")
+                if cov < 80.0:
+                    cov_fail.append(tag)
+                elif cov < 81.0:
+                    cov_warn.append(tag)
+    else:
+        print("  CLEARANCE coverage: SKIP (no ground_truth rows)")
+    for t in cov_warn:
+        print(f"  CLEARANCE WARN coverage below 81%: {t}")
+    for t in cov_fail:
+        print(f"  CLEARANCE FAIL coverage below 80%: {t}")
+
+    if fallback_n:
+        print(f"CLEARANCE WARNING: {fallback_n} segment(s) classified by "
+              "Name fallback (grader uses ObjectType) — set ObjectType exactly")
+
+    bad = bool(failures or clashes or elev_fail or col_fail or cov_fail)
+    if bad:
+        print("CLEARANCE_GATE: FAIL")
+    else:
+        print("CLEARANCE_GATE: PASS")
+
+
+main()
+"""
+
+CLEARANCE_GATE_COMMAND = "python3 - <<'PYEOF'\n" + CLEARANCE_GATE_SCRIPT + "\nPYEOF"
 
 
 SEP_GATE_COMMAND = "python3 - <<'PYEOF'\n" + SEP_GATE_SCRIPT + "\nPYEOF"
@@ -4605,14 +5187,79 @@ def _cabinet_gate_scores(out: str) -> dict:
   return {"missing": missing, "racks": racks, "applicable": True,
           "ok": "CABINET_GATE: FAIL" not in out}
 
+async def _clearance_gate(worker: Agent) -> tuple[str, dict]:
+  """Runs the deterministic clearance gate and returns failures as gaps.
+
+  Round 32: every cross-service segment pair is hard-checked — all three
+  axis gaps < 300 mm is a candidate (the 300 mm rule applies to every
+  pair of services, on at least one axis). Real clashes (all three axes
+  overlapping > 2 mm) fail separately. Exemptions are ONLY the six
+  pre-listed tray-feeder x CHW-west-trunk pairs (z-gap 150–200 mm, one
+  per row) and at most three D01-type branch pairs — anything else fails.
+  The gate also hard-checks elevations (overhead bottom >= 2600, top
+  <= 3115; underfloor top <= -300; CHW only overhead; no segment in the
+  slab band z -300..0), per-row coverage >= 80% and gt column clashes.
+  It runs in the task container through the worker's bash tool, on
+  routing tasks only (see ROUTING_KEYWORDS). It returns ("", scores)
+  when the task is not a routing task, the check passes, or the check
+  could not run — an inconclusive gate must not block submission.
+
+  Args:
+    worker: The worker Agent (its bash tool runs in the task container).
+
+  Returns:
+    (gaps, scores): the gate's failure text when it fails, else "";
+    scores is {"candidates": int, "ok": bool, "applicable": bool} when
+    the gate measured something, else {} (inconclusive).
+  """
+  instr = worker.session.instruction.lower()
+  if not any(k in instr for k in ROUTING_KEYWORDS):
+    return "", {}
+  try:
+    out = await worker.bash(CLEARANCE_GATE_COMMAND)
+  except Exception as exc:  # pylint: disable=broad-exception-caught
+    await worker.session.log(f"Clearance gate failed to run: {exc}")
+    return "", {}
+  if "CLEARANCE_GATE: FAIL" not in out:
+    await worker.session.log(
+        "Clearance gate: " + (out.strip().splitlines() or [""])[-1][:200]
+    )
+    return "", _clearance_gate_scores(out)
+  return clip(out, 4000), _clearance_gate_scores(out)
+
+
+def _clearance_gate_scores(out: str) -> dict:
+  """Parses the clearance gate's output into a score dict for the regression guard.
+
+  Returns {"candidates": int, "ok": bool, "applicable": bool} when the
+  gate measured something, else {} (inconclusive — the guard must not
+  compare unknowns). "candidates" is the NON-exempt candidate count
+  (exempted feeder x west-trunk pairs and branch WARNs are reported
+  separately and are not failures); a SKIP (no route segments) is a
+  conclusive not-applicable result, so the score vector is still built.
+  """
+  if "CLEARANCE_GATE: SKIP" in out:
+    return {"candidates": 0, "ok": True, "applicable": False}
+  candidates = None
+  for line in out.splitlines():
+    if line.startswith("CLEARANCE candidates:"):
+      try:
+        candidates = int(line.split(":")[1].split("(")[0].strip())
+      except (IndexError, ValueError):
+        pass
+  if candidates is None:
+    return {}
+  return {"candidates": candidates,
+          "ok": "CLEARANCE_GATE: FAIL" not in out, "applicable": True}
+
 
 def _merge_gate_gaps(*gap_texts: str) -> str:
   """Merges gate failure texts into one fix-round prompt.
 
   Each gate is clipped to ~1500 chars and the total to 4000, so one verbose
   gate cannot crowd out the others. The caller passes them in priority
-  order: unit, IFC, separation, connectivity, cabinet (then the
-  verifier's own gaps, when the caller merges those in too).
+  order: unit, IFC, separation, connectivity, cabinet, clearance
+  (then the verifier's own gaps, when the caller merges those in too).
 
   Args:
     gap_texts: Failure texts from the gates ("" when a gate passed).
@@ -4628,7 +5275,7 @@ def _merge_gate_gaps(*gap_texts: str) -> str:
 
 def _gate_verdict_lines(
     unit_gaps: str, ifc_gaps: str, sep_gaps: str, conn_gaps: str,
-    cabinet_gaps: str, is_routing: bool,
+    cabinet_gaps: str, clearance_gaps: str, is_routing: bool,
     scores: dict | None = None, measured: dict | None = None,
 ) -> str:
   """One summary line per gate, for the verifier's context and the final summary.
@@ -4636,7 +5283,7 @@ def _gate_verdict_lines(
   A gate returns "" when it passes, when the task is not a routing task, or
   when it could not run — those cases are not distinguished, so a clean gate
   without a measurement is reported as "no failures reported", never as a
-  pass. When the score vector is given (all five gates measured), a clean
+  pass. When the score vector is given (all six gates measured), a clean
   separation/connectivity gate reports its measured numbers instead (run 22:
   run 21's final message quoted round 1's CONN numbers — tray 129,481 mm /
   14 segments — because the verdict never carried numbers and was only
@@ -4650,17 +5297,18 @@ def _gate_verdict_lines(
     sep_gaps: Separation gate failure text, "" when clean.
     conn_gaps: Connectivity gate failure text, "" when clean.
     cabinet_gaps: Cabinet-service gate failure text, "" when clean.
+    clearance_gaps: Clearance gate failure text, "" when clean.
     is_routing: Whether the task is a routing task (the separation,
       connectivity and cabinet gates only run on those).
     scores: The score vector from _gate_score_vector, or None when any gate
       was inconclusive.
     measured: Map of gate display name ("Unit", "IFC", "Separation",
-      "Connectivity", "Cabinet") to whether that gate ran in this
-      measurement, or None to keep the old behaviour (a clean gate reports
-      "no failures reported").
+      "Connectivity", "Cabinet", "Clearance") to whether that gate ran
+      in this measurement, or None to keep the old behaviour (a clean
+      gate reports "no failures reported").
 
   Returns:
-    Five lines, one per gate.
+    Six lines, one per gate.
   """
   lines = []
   for name, gaps, applicable in (
@@ -4669,6 +5317,7 @@ def _gate_verdict_lines(
       ("Separation", sep_gaps, is_routing),
       ("Connectivity", conn_gaps, is_routing),
       ("Cabinet", cabinet_gaps, is_routing),
+      ("Clearance", clearance_gaps, is_routing),
   ):
     if not applicable:
       lines.append(f"{name} gate: not applicable (not a routing task)")
@@ -4733,6 +5382,14 @@ def _gate_verdict_lines(
         lines.append(
             "Cabinet gate: PASS — 0 missing cabinets "
             f"({scores.get('cabinet_racks', 0)} racks served)")
+    elif scores is not None and name == "Clearance":
+      if not scores.get("clearance_applicable", True):
+        lines.append(
+            "Clearance gate: not applicable (no route segments in this task)")
+      else:
+        lines.append(
+            "Clearance gate: PASS — "
+            f"{scores.get('clearance_candidates', 0)} candidate pair(s)")
     else:
       lines.append(f"{name} gate: no failures reported")
   return "\n".join(lines)
@@ -4761,14 +5418,14 @@ def _attach_verdict(summary: str, verdict: str) -> str:
 
 
 def _gate_score_vector(unit: dict, ifc: dict, sep: dict, conn: dict,
-                       cabinet: dict) -> dict | None:
+                       cabinet: dict, clearance: dict) -> dict | None:
   """Builds the regression-guard score vector from the gates' score dicts.
 
   Returns None when any gate was inconclusive (an unknown score must not
   be compared). The vector is a dict so a new dimension can be added
   without changing every caller.
   """
-  if not unit or not ifc or not sep or not conn or not cabinet:
+  if not unit or not ifc or not sep or not conn or not cabinet or not clearance:
     return None
   components = conn.get("components") or {}
   return {
@@ -4787,6 +5444,13 @@ def _gate_score_vector(unit: dict, ifc: dict, sep: dict, conn: dict,
       "cabinet_ok": cabinet.get("ok", True),
       "cabinet_applicable": cabinet.get("applicable", True),
       "cabinet_racks": cabinet.get("racks", 0),
+      # Clearance (round 32): non-exempt sub-300 mm candidate pairs
+      # and the gate's own ok flag. Exempted feeder x west-trunk
+      # pairs and branch WARNs are not candidates (they are reported
+      # separately and never fail the gate).
+      "clearance_candidates": clearance.get("candidates", 0),
+      "clearance_ok": clearance.get("ok", True),
+      "clearance_applicable": clearance.get("applicable", True),
       # Total routed length in mm (run 21), or None when the CONN gate
       # did not report it. A measurement only — it never affects any
       # gate's PASS/FAIL, only the length tie-breaks below. Per-service
@@ -4806,7 +5470,8 @@ def _defects(vector: dict) -> int:
   """One number for how far a model is from passing both gates.
 
   clashes + 25 per extra connected component (beyond 1 per service) +
-  25 per row below 80% coverage + 25 per missing cabinet (round 30).
+  25 per row below 80% coverage + 25 per missing cabinet (round 30)
+  + 25 per non-exempt clearance candidate (round 32).
   The weight is a heuristic for ordering fix-round candidates, not a
   grader formula: one disconnected component costs one bridge segment
   to fix, and a bridge that overlaps creates only a couple of clashes,
@@ -4823,7 +5488,8 @@ def _defects(vector: dict) -> int:
   extra = sum(max(0, n - 1) for n in components.values())
   return (vector.get("clashes", 0) + 25 * extra
           + 25 * vector.get("rows_below_80", 0)
-          + 25 * vector.get("cabinet_missing", 0))
+          + 25 * vector.get("cabinet_missing", 0)
+          + 25 * vector.get("clearance_candidates", 0))
 
 
 def _hard_pass(vector: dict) -> bool:
@@ -4946,8 +5612,8 @@ def _length_fix_prompt(ratio: float, lengths: dict | None = None) -> str:
       "5.  让同一服务尽量走同一标高，消除多余升降\n"
       "修改完成后：\n"
       "•  必须重新在空目录运行 solution.py\n"
-      "•  必须重新调用 /tmp/sep_gate.py、/tmp/conn_gate.py 和 /tmp/cabinet_gate.py\n"
-      "•  确认 SEP 仍为0、CONN 仍为PASS、逐柜缺失仍为0\n"
+      "•  必须重新调用 /tmp/sep_gate.py、/tmp/conn_gate.py、/tmp/cabinet_gate.py 和 /tmp/clearance_gate.py\n"
+      "•  确认 SEP 仍为0、CONN 仍为PASS、逐柜缺失仍为0、净空门禁仍为 PASS\n"
       "•  报告优化后的长度变化\n"
       "注意：这一轮只允许改坐标和路径走向来缩短长度，禁止重写整个文件，"
       "禁止引入新的碰撞或连通性问题。绝不许把 header 东端缩到机柜服务范围之外（逐柜门禁一破就回退）。"
@@ -5282,7 +5948,7 @@ async def _regenerate_model(worker: Agent) -> None:
 async def _run_all_gates(
     worker: Agent, is_routing: bool
 ) -> tuple[str, str, dict | None]:
-  """Runs all five deterministic gates in parallel.
+  """Runs all six deterministic gates in parallel.
 
   Returns (merged_gaps, verdict_lines, score_vector): the merged failure
   text, one summary line per gate, and the score vector for the regression
@@ -5290,22 +5956,26 @@ async def _run_all_gates(
   """
   (unit_gaps, unit_scores), (ifc_gaps, ifc_scores), (
       sep_gaps, sep_scores), (conn_gaps, conn_scores), (
-      cabinet_gaps, cabinet_scores) = await asyncio.gather(
+      cabinet_gaps, cabinet_scores), (
+      clearance_gaps, clearance_scores) = await asyncio.gather(
           _unit_gate(worker), _ifc_gate(worker), _separation_gate(worker),
-          _connectivity_gate(worker), _cabinet_gate(worker))
+          _connectivity_gate(worker), _cabinet_gate(worker),
+          _clearance_gate(worker))
   gaps = _merge_gate_gaps(unit_gaps, ifc_gaps, sep_gaps, conn_gaps,
-                          cabinet_gaps)
+                          cabinet_gaps, clearance_gaps)
   scores = _gate_score_vector(unit_scores, ifc_scores, sep_scores,
-                              conn_scores, cabinet_scores)
+                              conn_scores, cabinet_scores,
+                              clearance_scores)
   # Which gates actually ran (run 23): a score dict is non-empty exactly
   # when its gate measured something — an empty dict is inconclusive, not
   # a pass. The verdict reports an unmeasured gate as 未验证.
   measured = {"Unit": bool(unit_scores), "IFC": bool(ifc_scores),
               "Separation": bool(sep_scores), "Connectivity": bool(conn_scores),
-              "Cabinet": bool(cabinet_scores)}
+              "Cabinet": bool(cabinet_scores),
+              "Clearance": bool(clearance_scores)}
   verdict = _gate_verdict_lines(
-      unit_gaps, ifc_gaps, sep_gaps, conn_gaps, cabinet_gaps, is_routing,
-      scores, measured)
+      unit_gaps, ifc_gaps, sep_gaps, conn_gaps, cabinet_gaps,
+      clearance_gaps, is_routing, scores, measured)
   return gaps, verdict, scores
 
 
@@ -5359,7 +6029,7 @@ def _hash_binding_line(hashes: dict) -> str:
 async def _measure_gates(
     worker: Agent, is_routing: bool, ground_truth: dict | None = None
 ) -> tuple[str, str, dict | None, dict]:
-  """Runs all five gates and binds the measurement to the file hashes.
+  """Runs all six gates and binds the measurement to the file hashes.
 
   Returns (merged_gaps, verdict_lines, score_vector, hashes): the same
   triple _run_all_gates returns, plus the sha256 of solution.py and
@@ -6232,7 +6902,8 @@ def _vector_summary(vector: dict) -> str:
 
 
 async def _write_gate_scripts(session: taskbridge.Session) -> None:
-  """Writes the SEP and CONN gate scripts into the task container.
+  """Writes the SEP, CONN, cabinet and clearance gate scripts into
+  the task container.
 
   The agent checks its own model with these exact scripts (see
   ROUTING_GUIDE) instead of writing its own clash script — on run 15 a
@@ -6244,7 +6915,8 @@ async def _write_gate_scripts(session: taskbridge.Session) -> None:
   """
   for name, script in (("sep_gate.py", SEP_GATE_SCRIPT),
                        ("conn_gate.py", CONN_GATE_SCRIPT),
-                       ("cabinet_gate.py", CABINET_GATE_SCRIPT)):
+                       ("cabinet_gate.py", CABINET_GATE_SCRIPT),
+                       ("clearance_gate.py", CLEARANCE_GATE_SCRIPT)):
     try:
       await session.write_file("/tmp/" + name, script)
     except Exception as exc:  # pylint: disable=broad-exception-caught
@@ -6252,9 +6924,10 @@ async def _write_gate_scripts(session: taskbridge.Session) -> None:
           f"GATE_SCRIPTS: could not write /tmp/{name}"
           f" ({type(exc).__name__}: {exc})")
   await session.log(
-      "GATE_SCRIPTS: wrote /tmp/sep_gate.py, /tmp/conn_gate.py and"
-      " /tmp/cabinet_gate.py — the agent checks clashes, connectivity"
-      " and cabinet service with these, not its own scripts")
+      "GATE_SCRIPTS: wrote /tmp/sep_gate.py, /tmp/conn_gate.py,"
+      " /tmp/cabinet_gate.py and /tmp/clearance_gate.py — the agent"
+      " checks clashes, connectivity, cabinet service and clearance"
+      " with these, not its own scripts")
 
 
 async def solve(session: taskbridge.Session) -> str:
@@ -6735,11 +7408,12 @@ async def solve(session: taskbridge.Session) -> str:
   else:
     summary = _attach_verdict(
         summary,
-        _gate_verdict_lines("", "", "", "", "", is_routing, scores=None,
+        _gate_verdict_lines("", "", "", "", "", "", is_routing, scores=None,
                             measured={"Unit": False, "IFC": False,
                                       "Separation": False,
                                       "Connectivity": False,
-                                      "Cabinet": False}))
+                                      "Cabinet": False,
+                                      "Clearance": False}))
   # The agent's prose can claim a PASS the gates deny (run 12: "Clash
   # count: 0 PASS" while SEP/CONN FAILed). Correct the record before the
   # summary ships.

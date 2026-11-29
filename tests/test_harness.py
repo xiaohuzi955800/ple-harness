@@ -134,6 +134,21 @@ class FakeAgent:
   # failing run (the run-29 model: 66 missing) or to a list consumed
   # in order across fix rounds.
   cabinet_result = _cabinet_pass()
+
+  @staticmethod
+  def _clearance_pass():
+    # Canned clearance-gate PASS (round 32): 0 non-exempt candidate
+    # pairs, 6 exempted feeder x west-trunk pairs — the default canned
+    # model is clearance-clean.
+    return ("exit code 0\nCLEARANCE candidates: 0 (raw) / 0 (per-row merged)\n"
+            "CLEARANCE exempt: 6 feeder x west-trunk (WARN, residual 300 mm "
+            "violation, not compliance)\nCLEARANCE_GATE: PASS")
+
+  # Canned clearance-gate result (round 32): PASS by default, so tests
+  # that are not about clearance are unaffected; a test can set it to a
+  # failing run (the run-31 model: 62 candidates) or to a list consumed
+  # in order across fix rounds.
+  clearance_result = _clearance_pass()
   # Canned resume replies: when set, resume() pops one per call instead
   # of inventing "fixed summary (N)". An empty string simulates a fix
   # round killed by an endpoint error (run 16: the fix round died on a
@@ -265,6 +280,16 @@ class FakeAgent:
       if isinstance(result, list):
         return result.pop(0) if result else FakeAgent._cabinet_pass()
       return result
+    if "CLEARANCE_GATE" in command:
+      # The clearance gate (round 32): the canned model is
+      # clearance-clean by default, so tests that are not about
+      # clearance never consume a canned gate output for it. A test
+      # that must exercise a clearance failure sets clearance_result
+      # in reset(); a list is consumed in order.
+      result = FakeAgent.clearance_result
+      if isinstance(result, list):
+        return result.pop(0) if result else FakeAgent._clearance_pass()
+      return result
     if FakeAgent.bash_outputs:
       return FakeAgent.bash_outputs.pop(0)
     return "exit code 0\nIFC_GATE: SKIP (no .ifc files under output/)"
@@ -274,7 +299,7 @@ class FakeAgent:
             standalone_result=None, standalone_tail=None,
             resume_texts=None, solution_hashes=None,
             segments_result=None, file_hashes=None,
-            cabinet_result=None):
+            cabinet_result=None, clearance_result=None):
     cls.instances = []
     cls.scripts = dict(scripts or {})
     cls.fail_roles = set(fail_roles or ())
@@ -298,6 +323,11 @@ class FakeAgent:
     cls.cabinet_result = (
         cabinet_result if cabinet_result is not None
         else cls._cabinet_pass())
+    # Round 32: the canned clearance-gate result. A test can inject a
+    # failing run (e.g. the run-31 model: 62 candidates).
+    cls.clearance_result = (
+        clearance_result if clearance_result is not None
+        else cls._clearance_pass())
 
   @classmethod
   def roles(cls):
@@ -354,6 +384,7 @@ async def test_long_task_pass_first_try():
                    "Separation gate: not applicable (not a routing task)\n"
                    "Connectivity gate: not applicable (not a routing task)\n"
                    "Cabinet gate: not applicable (not a routing task)\n"
+                   "Clearance gate: not applicable (not a routing task)\n"
                    "Measurement bound to solution.py sha256 aaaaaaaaaaaa… / "
                    "model.ifc sha256 bbbbbbbbbbbb… — any change to either "
                    "file invalidates this measurement."),
@@ -389,6 +420,7 @@ async def test_gaps_then_fix_then_pass():
                    "Separation gate: not applicable (not a routing task)\n"
                    "Connectivity gate: not applicable (not a routing task)\n"
                    "Cabinet gate: not applicable (not a routing task)\n"
+                   "Clearance gate: not applicable (not a routing task)\n"
                    "Measurement bound to solution.py sha256 aaaaaaaaaaaa… / "
                    "model.ifc sha256 bbbbbbbbbbbb… — any change to either "
                    "file invalidates this measurement."),
@@ -414,7 +446,8 @@ async def test_short_task_skips_plan_and_verify():
                    "IFC gate: 未验证 — 本次测量未能运行该门禁，不得视为通过\n"
                    "Separation gate: not applicable (not a routing task)\n"
                    "Connectivity gate: not applicable (not a routing task)\n"
-                   "Cabinet gate: not applicable (not a routing task)"),
+                   "Cabinet gate: not applicable (not a routing task)\n"
+                   "Clearance gate: not applicable (not a routing task)"),
         repr(result))
 
 
@@ -463,6 +496,7 @@ async def test_verifier_failure():
                    "Separation gate: not applicable (not a routing task)\n"
                    "Connectivity gate: not applicable (not a routing task)\n"
                    "Cabinet gate: not applicable (not a routing task)\n"
+                   "Clearance gate: not applicable (not a routing task)\n"
                    "Measurement bound to solution.py sha256 aaaaaaaaaaaa… / "
                    "model.ifc sha256 bbbbbbbbbbbb… — any change to either "
                    "file invalidates this measurement."),
@@ -494,6 +528,7 @@ async def test_max_fix_rounds():
                    "Separation gate: not applicable (not a routing task)\n"
                    "Connectivity gate: not applicable (not a routing task)\n"
                    "Cabinet gate: not applicable (not a routing task)\n"
+                   "Clearance gate: not applicable (not a routing task)\n"
                    "Measurement bound to solution.py sha256 aaaaaaaaaaaa… / "
                    "model.ifc sha256 bbbbbbbbbbbb… — any change to either "
                    "file invalidates this measurement."),
@@ -750,14 +785,15 @@ def test_regression_guard():
         serve._is_regression(run15_prev,
                              {**run15_cur, "unit_ok": False}))
   check("inconclusive scores give no vector",
-        serve._gate_score_vector({}, {}, {}, {}, {}) is None)
+        serve._gate_score_vector({}, {}, {}, {}, {}, {}) is None)
   check("score vector built",
         serve._gate_score_vector(
             {"unit_ok": True, "scale": 1.0},
             {"ifc_ok": True, "violations": 0},
             {"clashes": 10, "frame_ok": True, "frame_outside": 0},
             {"components": {"tray": 5}, "rows_below_80": 2},
-            {"missing": 3, "racks": 128, "applicable": True, "ok": False})
+            {"missing": 3, "racks": 128, "applicable": True, "ok": False},
+            {"candidates": 2, "ok": False, "applicable": True})
         == {"unit_ok": True, "ifc_ok": True, "frame_ok": True,
             "clashes": 10, "max_components": 5,
             "components": {"tray": 5}, "rows_below_80": 2,
@@ -770,7 +806,11 @@ def test_regression_guard():
             # Round 31: the cabinet gate measured 3 missing cabinets
             # (and ok False, so the model ranks in the failing layer).
             "cabinet_missing": 3, "cabinet_ok": False,
-            "cabinet_applicable": True, "cabinet_racks": 128})
+            "cabinet_applicable": True, "cabinet_racks": 128,
+            # Round 32: the clearance gate measured 2 non-exempt
+            # candidate pairs (and ok False).
+            "clearance_candidates": 2, "clearance_ok": False,
+            "clearance_applicable": True})
   # Round 31: missing cabinets are defects (25 each, like a row below
   # 80%) and flip the hard layer — a fix that unserves cabinets is a
   # regression even when it cuts clashes.
@@ -783,6 +823,18 @@ def test_regression_guard():
                         "rows_below_80": 0, "cabinet_missing": 18}) == 450,
         serve._defects({"clashes": 0, "components": {},
                         "rows_below_80": 0, "cabinet_missing": 18}))
+  # Round 32: clearance candidates are defects (25 each, like a missing
+  # cabinet) — a fix that trades clashes for sub-300 mm pairs is a
+  # regression when the defect score rises.
+  check("clearance candidates up is a regression",
+        serve._is_regression(base, {**base, "clearance_candidates": 5}))
+  check("clearance defects weigh 25 each",
+        serve._defects({"clashes": 0, "components": {},
+                        "rows_below_80": 0, "cabinet_missing": 0,
+                        "clearance_candidates": 4}) == 100,
+        serve._defects({"clashes": 0, "components": {},
+                        "rows_below_80": 0, "cabinet_missing": 0,
+                        "clearance_candidates": 4}))
 
 
 async def test_gate_blocks_pass_then_fix():
@@ -1289,16 +1341,16 @@ def test_merge_gate_gaps():
   long = "x" * 5000
   check("total capped near 4000",
         len(serve._merge_gate_gaps(long, long, long)) <= 4100)
-  verdict = serve._gate_verdict_lines("", "IFC FAIL: 3", "", "", "", True)
+  verdict = serve._gate_verdict_lines("", "IFC FAIL: 3", "", "", "", "", True)
   check("verdict names the failing gate",
         "IFC gate: FAIL" in verdict and "Separation gate: no failures reported"
         in verdict, verdict)
-  check("verdict has five lines, cabinet last",
-        verdict.count("\n") == 4
-        and verdict.splitlines()[-1].startswith("Cabinet gate:"), verdict)
+  check("verdict has six lines, clearance last",
+        verdict.count("\n") == 5
+        and verdict.splitlines()[-1].startswith("Clearance gate:"), verdict)
   check("unit gate reported first",
         verdict.index("Unit gate:") < verdict.index("IFC gate:"), verdict)
-  verdict = serve._gate_verdict_lines("", "", "", "", "", False)
+  verdict = serve._gate_verdict_lines("", "", "", "", "", "", False)
   check("non-routing gates not applicable",
         "not applicable" in verdict, verdict)
 
@@ -3835,9 +3887,12 @@ def test_conn_gate_objecttype_normalized():
         scores,
         # Round 30: this one-row model has no ground-truth rows, so the
         # cabinet gate is not applicable (the SKIP parse).
-        {"missing": 0, "racks": 0, "applicable": False, "ok": True})
+        {"missing": 0, "racks": 0, "applicable": False, "ok": True},
+        # Round 32: the clearance gate is not applicable either (the
+        # SKIP parse — no route segments in this synthetic model).
+        {"candidates": 0, "ok": True, "applicable": False})
     verdict = serve._gate_verdict_lines(
-        "", "", "", "", "", True, scores=vector)
+        "", "", "", "", "", "", True, scores=vector)
     check("verdict line carries the fallback warning",
           "Connectivity gate: PASS" in verdict
           and "WARNING" in verdict and "Name fallback" in verdict,
@@ -4753,17 +4808,18 @@ def test_sep_gate_run24_twelve_clashes():
           "SEP collisions: 0" in out, out)
 
 
-def test_run31_cabinet_guidance_mounted():
-  print("round-31 cabinet guidance is mounted for routing workers "
-        "(official 128-cabinet set, CHW header rule, 300 mm stacking, "
+def test_run32_cabinet_guidance_mounted():
+  print("round-32 cabinet guidance is mounted for routing workers "
+        "(official 128-cabinet set, tray_y moved north, clearance gate, "
         "0/128 acceptance)")
   session = FakeSession(21600)
   session.instruction = "Route the cable tray, busway and chilled water in the data hall."
   worker = serve.Agent(session, role="worker")
   prompt = worker.system_prompt("")
-  # Round-31 section marker: this round regenerates on the official set.
-  check("round-31 guidance section marker in the prompt",
-        "第 31 轮" in prompt and "本轮只修一件事" in prompt, prompt)
+  # Round-32 section marker: this round fixes the violation rate and
+  # the length on the official set.
+  check("round-32 guidance section marker in the prompt",
+        "第 32 轮" in prompt and "本轮只修两件事" in prompt, prompt)
   # The corrected coverage definition: cabinet row lengths and the
   # reach rule must still be in the prompt.
   for num in ("17400", "18000", "17600", "18400"):
@@ -4795,7 +4851,7 @@ def test_run31_cabinet_guidance_mounted():
         "A 15900、B 16500、C 14900、D 16500、E 15900、F 17500" in prompt,
         prompt)
   check("stacked clearance 300 mm in the prompt",
-        "至少 300 毫米" in prompt and "132 毫米" in prompt, prompt)
+        "至少 300 毫米" in prompt and "181.7" in prompt, prompt)
   # The modelling corrections from step 0.
   check("CRAH height 2000 in the prompt",
         "CRAH 高 2000" in prompt and "不是 2500" in prompt, prompt)
@@ -4806,8 +4862,8 @@ def test_run31_cabinet_guidance_mounted():
         and "不是 IfcBuildingElementProxy" in prompt, prompt)
   # The expectation: a correct-geometry complete model is ~411,600 mm;
   # the old best is a void number, not a target.
-  check("round-31 length expectation in the prompt",
-        "411,600" in prompt and "400,000" in prompt and "0.633" in prompt,
+  check("round-32 length expectation in the prompt",
+        "406,200" in prompt and "400,000" in prompt and "0.642" in prompt,
         prompt)
   check("old best is not a target",
         "不是目标" in prompt, prompt)
@@ -4825,6 +4881,12 @@ def test_run31_cabinet_guidance_mounted():
         "/tmp/cabinet_gate.py" in prompt and "失败即停" in prompt, prompt)
   check("cabinet acceptance 0/128 in the prompt",
         "0/128" in prompt and "逐柜缺失" in prompt, prompt)
+  # The clearance gate: a sixth gate, fail-stop, checking every
+  # cross-service pair's three-axis gaps plus elevations and columns.
+  check("clearance gate in the prompt",
+        "/tmp/clearance_gate.py" in prompt and "第六道门禁" in prompt, prompt)
+  check("clearance exemption is six feeder x west-trunk pairs only",
+        "6 对" in prompt and "托盘馈线 × 冷水西干管" in prompt, prompt)
   check("no 0/112 acceptance left in the prompt",
         "0/112" not in prompt, prompt)
   # The old round-30 numbers must ALL be gone — the agent must not
@@ -4849,14 +4911,14 @@ def test_run31_cabinet_guidance_mounted():
               "16308", "14703", "16305", "339,079"):
     check(f"void east-end number {num} still absent from the prompt",
           num not in prompt, prompt)
-  check("no run-29 guidance section in the prompt",
-        "第 29 轮指引" not in prompt, prompt)
+  check("no run-31 guidance section in the prompt",
+        "第 31 轮指引" not in prompt, prompt)
   check("no run-24 guidance section in the prompt",
         "第 24 轮长度指引" not in prompt, prompt)
-  check("RUN31_CABINET_GUIDANCE constant exists",
-        hasattr(serve, "RUN31_CABINET_GUIDANCE"), dir(serve))
-  check("RUN30_CABINET_GUIDANCE constant is gone",
-        not hasattr(serve, "RUN30_CABINET_GUIDANCE"), dir(serve))
+  check("RUN32_CABINET_GUIDANCE constant exists",
+        hasattr(serve, "RUN32_CABINET_GUIDANCE"), dir(serve))
+  check("RUN31_CABINET_GUIDANCE constant is gone",
+        not hasattr(serve, "RUN31_CABINET_GUIDANCE"), dir(serve))
   check("RUN25_LENGTH_GUIDANCE_AB constant is gone",
         not hasattr(serve, "RUN25_LENGTH_GUIDANCE_AB"), dir(serve))
   # P0 is untouched: the run-23 patches still lead the prompt.
@@ -5140,54 +5202,69 @@ def test_correct_summary_blanket_claim():
 
 def test_gate_verdict_unmeasured():
   print("gate verdict reports unmeasured gates as 未验证, never as passed "
-        "(run 23; round 31 pins the official cabinet set)")
+        "(run 23; round 31 pins the official cabinet set; round 32 adds "
+        "the clearance gate)")
   verdict = serve._gate_verdict_lines(
-      "", "", "", "", "", True, scores=None,
+      "", "", "", "", "", "", True, scores=None,
       measured={"Unit": False, "IFC": False, "Separation": False,
-                "Connectivity": False, "Cabinet": False})
+                "Connectivity": False, "Cabinet": False,
+                "Clearance": False})
   check("every gate is 未验证 when nothing measured",
-        verdict.count("未验证") == 5, verdict)
+        verdict.count("未验证") == 6, verdict)
   check("no gate claims no failures reported",
         "no failures reported" not in verdict, verdict)
   partial = serve._gate_verdict_lines(
-      "", "", "", "", "", True,
+      "", "", "", "", "", "", True,
       scores={"clashes": 0, "segments": {}, "lengths_mm": {},
               "length_mm": 0, "name_fallback": 0,
               "cabinet_missing": 0, "cabinet_ok": True,
-              "cabinet_applicable": True, "cabinet_racks": 128},
+              "cabinet_applicable": True, "cabinet_racks": 128,
+              "clearance_candidates": 0, "clearance_ok": True,
+              "clearance_applicable": True},
       measured={"Unit": True, "IFC": True, "Separation": True,
-                "Connectivity": False, "Cabinet": True})
+                "Connectivity": False, "Cabinet": True, "Clearance": True})
   check("measured gates report normally, unmeasured is 未验证",
         "Separation gate: PASS" in partial
         and "Connectivity gate: 未验证" in partial
-        and "Cabinet gate: PASS" in partial, partial)
+        and "Cabinet gate: PASS" in partial
+        and "Clearance gate: PASS" in partial, partial)
   # A failing gate is never masked as 未验证: gaps win over the map.
   failing = serve._gate_verdict_lines(
-      "", "", "SEP FAIL: 3 clashes", "", "", True, scores=None,
+      "", "", "SEP FAIL: 3 clashes", "", "", "", True, scores=None,
       measured={"Unit": True, "IFC": True, "Separation": False,
-                "Connectivity": True, "Cabinet": True})
+                "Connectivity": True, "Cabinet": True, "Clearance": True})
   check("a failing gate still reports FAIL",
         "Separation gate: FAIL" in failing, failing)
   # A failing cabinet gate is never masked either.
   cabinet_fail = serve._gate_verdict_lines(
-      "", "", "", "", "CABINET missing: 18", True, scores=None,
+      "", "", "", "", "CABINET missing: 18", "", True, scores=None,
       measured={"Unit": True, "IFC": True, "Separation": True,
-                "Connectivity": True, "Cabinet": False})
+                "Connectivity": True, "Cabinet": False, "Clearance": True})
   check("a failing cabinet gate still reports FAIL",
         "Cabinet gate: FAIL" in cabinet_fail, cabinet_fail)
+  # A failing clearance gate is never masked either.
+  clearance_fail = serve._gate_verdict_lines(
+      "", "", "", "", "", "CLEARANCE candidates: 62", True, scores=None,
+      measured={"Unit": True, "IFC": True, "Separation": True,
+                "Connectivity": True, "Cabinet": True, "Clearance": False})
+  check("a failing clearance gate still reports FAIL",
+        "Clearance gate: FAIL" in clearance_fail, clearance_fail)
   # Without the measured map the old behaviour is unchanged.
-  old = serve._gate_verdict_lines("", "", "", "", "", True)
+  old = serve._gate_verdict_lines("", "", "", "", "", "", True)
   check("no measured map keeps the old wording",
-        old.count("no failures reported") == 5, old)
-  # Non-routing tasks: SEP/CONN/CABINET stay not applicable, Unit/IFC 未验证.
+        old.count("no failures reported") == 6, old)
+  # Non-routing tasks: SEP/CONN/CABINET/CLEARANCE stay not applicable,
+  # Unit/IFC 未验证.
   nonrouting = serve._gate_verdict_lines(
-      "", "", "", "", "", False, scores=None,
+      "", "", "", "", "", "", False, scores=None,
       measured={"Unit": False, "IFC": False, "Separation": False,
-                "Connectivity": False, "Cabinet": False})
+                "Connectivity": False, "Cabinet": False,
+                "Clearance": False})
   check("non-routing gates stay not applicable",
         "Separation gate: not applicable" in nonrouting
         and "Connectivity gate: not applicable" in nonrouting
         and "Cabinet gate: not applicable" in nonrouting
+        and "Clearance gate: not applicable" in nonrouting
         and "Unit gate: 未验证" in nonrouting, nonrouting)
 
 
@@ -5229,9 +5306,9 @@ def test_no_frozen_machinery():
           not hasattr(serve, name), dir(serve))
   # The round-30 guidance never tells the agent to copy a frozen file.
   check("guidance has no frozen copy instruction",
-        "cp frozen/solution.py" not in serve.RUN31_CABINET_GUIDANCE
-        and "cp frozen/model.ifc" not in serve.RUN31_CABINET_GUIDANCE,
-        serve.RUN31_CABINET_GUIDANCE)
+        "cp frozen/solution.py" not in serve.RUN32_CABINET_GUIDANCE
+        and "cp frozen/model.ifc" not in serve.RUN32_CABINET_GUIDANCE,
+        serve.RUN32_CABINET_GUIDANCE)
   # The run-29 fixture stays on disk as a regression control, but the
   # harness no longer reads it at run time.
   check("serve.py never references the run29 fixture path",
@@ -5294,6 +5371,89 @@ def test_cabinet_gate_on_fixtures():
         "row A: 22 official, 22 matched, tray 22/22 full, busway 22/22 full" in out31
         and "row D: 23 official, 23 matched, tray 23/23 full, busway 23/23 full" in out31,
         out31)
+
+
+def test_clearance_gate_on_fixtures():
+  print("clearance gate (round 32): the run-31 model FAILS with 62 "
+        "non-exempt candidates; the run-29 model FAILS with 6 header "
+        "pairs; the rack-complete model and the round-32 reference PASS")
+  try:
+    import ifcopenshell  # noqa: F401
+  except ImportError:
+    print("  skipped: ifcopenshell not installed")
+    return
+  import shutil
+  import subprocess
+  import tempfile
+
+  def run_gate(fixture):
+    fixtures = os.path.join(os.path.dirname(__file__), "fixtures")
+    with tempfile.TemporaryDirectory() as tmp:
+      workdir = os.path.join(tmp, "model")
+      shutil.copytree(os.path.join(fixtures, fixture), workdir)
+      script = os.path.join(workdir, "clearance_gate.py")
+      with open(script, "w") as f:
+        # The EMBEDDED script (the one the harness runs), not the
+        # standalone file — the embed must be faithful.
+        f.write(serve.CLEARANCE_GATE_SCRIPT)
+      g = subprocess.run([sys.executable, script], cwd=workdir,
+                         capture_output=True, text=True)
+      return g.stdout + g.stderr
+
+  out31 = run_gate("run31-delivered-model")
+  check("run-31 model fails the clearance gate",
+        "CLEARANCE_GATE: FAIL" in out31, out31)
+  check("run-31 model has 62 non-exempt candidates",
+        "CLEARANCE candidates: 62" in out31, out31)
+  check("run-31 model still exempts the 6 feeder x west-trunk pairs",
+        "CLEARANCE exempt: 6" in out31, out31)
+  check("run-31 model hits the gt columns (its columns were misplaced)",
+        "CLEARANCE FAIL column: tray Tray-Header-C hits gt column (8442,8370)"
+        in out31, out31)
+  out29 = run_gate("run29-trimmed-model")
+  check("run-29 model fails the clearance gate (its header gaps are "
+        "74/174 mm, under 300 on all three axes)",
+        "CLEARANCE_GATE: FAIL" in out29, out29)
+  check("run-29 model has 6 header-pair candidates",
+        "CLEARANCE candidates: 6" in out29, out29)
+  check("run-29 model still exempts its 6 feeder x west-trunk pairs",
+        "CLEARANCE exempt: 6" in out29, out29)
+  out31fix = run_gate("run31-cabinet-complete-model")
+  check("rack-complete model passes the clearance gate",
+        "CLEARANCE_GATE: PASS" in out31fix, out31fix)
+  check("rack-complete model has 0 candidates",
+        "CLEARANCE candidates: 0" in out31fix, out31fix)
+  check("rack-complete model exempts 6 feeder x west-trunk pairs",
+        "CLEARANCE exempt: 6" in out31fix, out31fix)
+  outref = run_gate("run32-reference-model")
+  check("round-32 reference model passes the clearance gate",
+        "CLEARANCE_GATE: PASS" in outref, outref)
+  check("round-32 reference model has 0 candidates",
+        "CLEARANCE candidates: 0" in outref, outref)
+  check("round-32 reference model exempts 6 feeder x west-trunk pairs",
+        "CLEARANCE exempt: 6" in outref, outref)
+
+
+def test_clearance_gate_scores():
+  print("clearance gate score parsing (round 32)")
+  check("SKIP is conclusive not-applicable",
+        serve._clearance_gate_scores(
+            "exit code 0\nCLEARANCE_GATE: SKIP (no route segments)")
+        == {"candidates": 0, "ok": True, "applicable": False})
+  check("PASS parses 0 candidates",
+        serve._clearance_gate_scores(
+            "exit code 0\nCLEARANCE candidates: 0 (raw) / 0 (per-row merged)\n"
+            "CLEARANCE exempt: 6 feeder x west-trunk (WARN, residual 300 mm "
+            "violation, not compliance)\nCLEARANCE_GATE: PASS")
+        == {"candidates": 0, "ok": True, "applicable": True})
+  check("FAIL parses 62 candidates",
+        serve._clearance_gate_scores(
+            "exit code 0\nCLEARANCE candidates: 62 (raw) / 18 (per-row merged)\n"
+            "CLEARANCE_GATE: FAIL")
+        == {"candidates": 62, "ok": False, "applicable": True})
+  check("no candidates line is inconclusive",
+        serve._clearance_gate_scores(
+            "exit code 0\nCLEARANCE_GATE: FAIL") == {})
 
 
 def test_cabinet_gate_scores():
@@ -5665,7 +5825,7 @@ async def main():
   test_run24_offline_variants()
   test_conn_gate_run25_replay()
   test_sep_gate_run24_twelve_clashes()
-  test_run31_cabinet_guidance_mounted()
+  test_run32_cabinet_guidance_mounted()
   test_run25_A_variant_gates()
   test_run25_AB_variant_gates()
   test_layered_ranking()
@@ -5676,6 +5836,8 @@ async def main():
   test_no_frozen_machinery()
   test_cabinet_gate_on_fixtures()
   test_cabinet_gate_scores()
+  test_clearance_gate_on_fixtures()
+  test_clearance_gate_scores()
   await test_cabinet_gate_fail_stop_solve()
   await test_stale_measurement_remeasures()
   test_conn_gate_predefined_warning()
