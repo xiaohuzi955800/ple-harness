@@ -5364,8 +5364,13 @@ def test_cabinet_gate_on_fixtures():
   out29 = run_gate("run29-trimmed-model")
   check("run-29 model fails the cabinet gate",
         "CABINET_GATE: FAIL" in out29, out29)
-  check("run-29 model misses exactly 66 official cabinets",
-        "CABINET missing: 66" in out29, out29)
+  # Round 36 strict gate (no CHW fallback, centreline +/-600 mm):
+  # run-29 misses 80, not 66 — its C/F tray headers sit 1536 mm off
+  # the centrelines, so the strict gate leaves them unassigned
+  # (0/18 and 0/20 full); the A/F matched counts and the named
+  # misses (A08, C10, F20) are unchanged.
+  check("run-29 model misses exactly 80 official cabinets",
+        "CABINET missing: 80" in out29, out29)
   check("run-29 gate names the missing official racks",
         "CABINET MISS A A08" in out29 and "CABINET MISS C C10" in out29
         and "CABINET MISS F F20" in out29, out29)
@@ -5441,8 +5446,12 @@ def test_clearance_gate_on_fixtures():
         "CLEARANCE_GATE: PASS" in out31fix, out31fix)
   check("rack-complete model has 0 candidates",
         "CLEARANCE candidates: 0" in out31fix, out31fix)
-  check("rack-complete model exempts 6 feeder x west-trunk pairs",
-        "CLEARANCE exempt: 6" in out31fix, out31fix)
+  # Round 36 B tiering (tray underfloor z=-439): the tray feeders sit
+  # 2912 mm from the CHW west trunk, so no feeder x west-trunk pair
+  # comes within 300 mm and there is nothing to exempt (was 6 when
+  # the tray ran overhead at z=2940, 171.7 mm from the CHW trunk).
+  check("rack-complete model exempts 0 feeder x west-trunk pairs",
+        "CLEARANCE exempt: 0" in out31fix, out31fix)
   outref = run_gate("run32-reference-model")
   check("round-32 reference model passes the clearance gate",
         "CLEARANCE_GATE: PASS" in outref, outref)

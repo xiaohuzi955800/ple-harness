@@ -4052,37 +4052,42 @@ def main():
 main()
 """
 CABINET_GATE_SCRIPT = """
-# 逐柜门禁脚本（第 32 次第 3 轮，离线版）。
+# 逐柜门禁脚本（第 36 次第 0 步，严格版——Claude 评审要求）。
 #
 # 核对官方 128 台机柜是否都在模型里、且每台都被托盘和母线 header
 # 在 x 方向上全覆盖。分母钉死 128 台——机柜集合来自题目输入
 # （A-601 机柜表 + A-101 bay 序列，见 run31-official-racks.py），
-# 不是模型自己带的数目。第 30 次的教训：只查模型自身机柜时，
-# agent 自定 119 台也能过关（0/119），官方 128 台里仍有 9 台
-# 从没建过、也没被服务。
+# 不是模型自己带的数目。
 #
-# 第 32 轮改动（排头归排规则）：托盘/母线线段不再按“最近排中心线”
-# 归排——第 3 轮 tray 排头为躲 CHW 排头北移到离中心线 1536 mm
-# （C 9936、F 18336），离 D 排中心线（1464 mm）比离本排中心线
-# （1536 mm）还近，最近中心线会错分到 D 排。改按“最近 CHW 排头
-# y”归排：CHW 排头与本排 tray 是同一排的配对（tray–CHW 间距
-# ≤746 mm），而与邻排 CHW 排头至少差 1464 mm，归排不会错。
-# CHW 排头 y 从模型里现算（沿 X 长 >5000 mm 的 CHW 水平段，
-# 且离某排中心线 ≤1600 mm——南沿墙 y=468 不在此列）；某排没有
-# CHW 排头时回退到排中心线。
+# 严格版与第 32 轮版的区别（2026-11-29 三家评审，Claude 提案，合并采用）：
+#   (a) 删掉“最近 CHW 排头 y”归排代理。排中心线只从模型机柜坐标
+#       推导：把模型机柜的 centre-y 聚成 6 簇（簇内间距 ≤600 mm），
+#       每簇的中位数就是该排中心线；簇按 y 排序对应 A–F（并用官方
+#       ROW_Y 只作行名标注，中心线数值本身来自机柜，不来自冷水）。
+#   (b) 托盘/母线线段按最近推导中心线归排；偏离 >600 mm 的段
+#       不算任何排的覆盖（归不上的段不算覆盖），不回退到冷水 y。
+#   (c) 托盘与母线分别覆盖一台机柜才算服务——两者是两个独立的
+#       union，不取并集，不互相代偿。
+# 理由：门禁的工程实质是“每台机柜被本排托盘/母线排头全覆盖”，
+# 归排依据本应是排中心线；冷水排头只是 D1 之前拓扑下的代理指标，
+# D1 合并冷水排头后代理失效（平局误判 B/D/F 排缺 66 台）。
+# 修正版在 B 基线、D1 上 PASS，D4 上仍 FAIL，说明不是放水。
+# 第 32 次旧模型在本门禁下 FAIL（tray 排头离中心线 746–1536 mm，
+# 归不上）——已查原因：旧拓扑靠 CHW 代理归排，严格规则本就
+# 不接受这种偏移；旧模型已跑完 0.638016，不影响历史成绩。
 #
 # 规则：
 #   机柜已服务 ⟺ 模型里有该官方机柜（位置对上）且该排托盘 header
 #   与母线 header 都盖住它的整个 x 范围 [x0, x1]（C1 600 宽、N1 800 宽）。
 #   连通性由 CONN 门禁另行保证。CHW 不归机柜。
 #   缺失 = 官方机柜在模型里找不到；未服务 = 找到了但托盘/母线
-#   没盖满；多余 = 模型里有、官方没有的机柜（只报数，不计入缺失，
-#   避免同一处位置偏差被重复罚两次）。
+#   没盖满；多余 = 模型里有、官方没有的机柜（只报数，不计入缺失）。
 #
 # 匹配容差：中心 x 差 ≤100 mm、宽度差 ≤50 mm、排中心线差 ≤600 mm。
-# 线段按最近 CHW 排头 y 归排（tray–CHW 配对间距 ≤746 mm，
-# 邻排 CHW 排头至少 1464 mm 远）。
+# 线段按最近推导中心线归排（偏离 >600 mm 不归排）。
 #
+# 用法：python3 run36-cabinet-gate-strict.py [model.ifc 的目录]
+#   缺省读 ./output/model.ifc（任务目录下运行，与门禁脚本一致）。
 # 退出：打印 CABINET_GATE: PASS / FAIL / SKIP。
 import glob, json, math, sys
 
@@ -4322,45 +4327,48 @@ def main():
     print(f"CABINET rows: 6, racks: {OFFICIAL_TOTAL}")
     print(f"CABINET model racks: {len(racks)}")
 
-    # 模型机柜按排归属（最近官方中心线，容差 600 mm）。
+    # 排中心线只从模型机柜坐标推导：把机柜 centre-y 聚成簇
+    # （簇内间距 ≤600 mm；排距 ≥2400 mm，聚类不会串排），
+    # 每簇中位数即该排中心线。簇按 y 排序，行名取最近的官方
+    # ROW_Y（只作标注；中心线数值来自机柜本身）。
+    rack_cys = sorted((amin[1] + amax[1]) / 2.0 for _, amin, amax in racks)
+    clusters = []
+    for cy in rack_cys:
+        if clusters and cy - clusters[-1][-1] <= MATCH_CY_TOL:
+            clusters[-1].append(cy)
+        else:
+            clusters.append([cy])
+    derived_centre = {}   # row -> centreline (from rack coordinates)
+    for cl in clusters:
+        med = sorted(cl)[len(cl) // 2]
+        row = min(ROW_Y, key=lambda r: abs(ROW_Y[r] - med))
+        if abs(ROW_Y[row] - med) <= MATCH_CY_TOL and row not in derived_centre:
+            derived_centre[row] = med
+    print(f"CABINET derived centrelines: "
+          + " ".join(f"{r}={derived_centre[r]:.0f}" for r in sorted(derived_centre)))
+    if len(derived_centre) != 6:
+        print(f"CABINET WARNING: derived {len(derived_centre)} row centrelines, "
+              f"expected 6 (model racks may be missing a row)")
+
+    # 模型机柜按排归属（最近推导中心线，容差 600 mm）。
     by_row = {row: [] for row in OFFICIAL_RACKS}  # row -> [(name, cx, w)]
     unassigned = []
     for name, amin, amax in racks:
         cx = (amin[0] + amax[0]) / 2.0
         cy = (amin[1] + amax[1]) / 2.0
         w = amax[0] - amin[0]
-        row = min(ROW_Y, key=lambda r: abs(ROW_Y[r] - cy))
-        if abs(ROW_Y[row] - cy) <= MATCH_CY_TOL:
+        row = min(derived_centre, key=lambda r: abs(derived_centre[r] - cy)) \
+            if derived_centre else None
+        if row is not None and abs(derived_centre[row] - cy) <= MATCH_CY_TOL:
             by_row[row].append((name, cx, w))
         else:
             unassigned.append((name, cx, cy))
 
-    # 线段：只取托盘/母线（CHW 不归机柜），按最近 CHW 排头 y 归排
-    # （第 32 轮：tray 排头离本排中心线可达 1536 mm，最近中心线
-    # 会错分；tray–CHW 配对间距 ≤746 mm，邻排 CHW 至少 1464 mm）。
-    # CHW 排头 y 从模型现算：沿 X 长 >5000 mm 的 CHW 水平段，且离
-    # 某排中心线 ≤1600 mm（南沿墙 y=468 不在此列）；某排没有 CHW
-    # 排头时回退到该排中心线。
-    chw_header_y = {}
-    chw_ys = []
-    for p, amin, amax in items:
-        if not p.is_a('IfcFlowSegment'):
-            continue
-        svc, _, _ = _classify(p)
-        if svc != 'chw':
-            continue
-        if amax[0] - amin[0] <= 5000:
-            continue
-        cy = (amin[1] + amax[1]) / 2.0
-        if min(abs(ROW_Y[r] - cy) for r in ROW_Y) <= 1600:
-            chw_ys.append(cy)
-    for row in OFFICIAL_RACKS:
-        if chw_ys:
-            chw_header_y[row] = min(chw_ys, key=lambda y: abs(y - ROW_Y[row]))
-        else:
-            chw_header_y[row] = ROW_Y[row]
+    # 线段：只取托盘/母线（CHW 不归机柜），按最近推导中心线归排；
+    # 偏离 >600 mm 的段不算任何排的覆盖（无回退——Claude 严格版）。
     segs = {'tray': [], 'busway': []}  # row -> [(x0, x1)]
     fallback_n = 0
+    unassigned_segs = []
     for p, amin, amax in items:
         if not p.is_a('IfcFlowSegment'):
             continue
@@ -4370,8 +4378,19 @@ def main():
         if via_fallback:
             fallback_n += 1
         cy = (amin[1] + amax[1]) / 2.0
-        row = min(chw_header_y, key=lambda r: abs(chw_header_y[r] - cy))
-        segs[svc].append((row, amin[0], amax[0]))
+        if not derived_centre:
+            unassigned_segs.append((p.Name or svc, cy))
+            continue
+        row = min(derived_centre, key=lambda r: abs(derived_centre[r] - cy))
+        if abs(derived_centre[row] - cy) <= MATCH_CY_TOL:
+            segs[svc].append((row, amin[0], amax[0]))
+        else:
+            unassigned_segs.append((p.Name or svc, cy))
+    if unassigned_segs:
+        for name, cy in unassigned_segs:
+            print(f"CABINET UNASSIGNED segment: {name} centre y={cy:.0f} "
+                  f"(>600 mm from any derived centreline — counts for no row)")
+    print(f"CABINET unassigned segments: {len(unassigned_segs)}")
 
     unions = {}
     for svc in ('tray', 'busway'):

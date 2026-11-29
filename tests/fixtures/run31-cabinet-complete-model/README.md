@@ -7,6 +7,10 @@ run31-build-complete-fixture.py from run31-official-racks.json).
 In-row CRAHs 600x1200x2000, perimeter CRAHs 1200x900x2000,
 racks IfcFurniture / "Rack", CHW headers end at each row's
 easternmost in-row CRAH, drops 600 mm (CRAH top 2000 -> CHW 2600).
+Tray headers sit ON the row centrelines (round-36 strict cabinet
+gate; the old north-offset tray failed it). Tiering is the round-34
+B topology (tray underfloor z=-439, busway underfloor z=-892, CHW
+overhead z=2600), so the fixture passes the clearance gate too.
 Used by the cabinet-gate tests (expect 0/128 missing) and the
 deformation tests. NEVER injected into an agent workdir and NOT a
 submission model — the round-31 agent must generate its own model

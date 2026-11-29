@@ -236,17 +236,19 @@ racks_data = [
 for rid, w, cx, cy in racks_data:
     create_box(w, 1000, 2000, cx, cy, 0, name=f"Rack-{rid}", obj_type="Rack", cls="furniture")
 
-# 6. MEP Routes (tiering as run29 / run30 fixture: tray overhead z=2940,
-# busway under floor z=-600, CHW z=2600 — proven SEP/CONN-passing).
-create_box(683, 19000, 127, 500, 9750, 2940, name="Tray-WestTrunk", obj_type="CableTray", is_segment=True, svc="tray")
-create_box(128, 19000, 147, 1100, 9750, -600, name="Busway-WestTrunk", obj_type="Busway", is_segment=True, svc="busway")
+# 6. MEP Routes (B tiering, round 34: tray underfloor z=-439,
+# busway underfloor z=-892, CHW overhead z=2600. Tray headers sit
+# ON the row centrelines (round-36 strict cabinet gate); tray/busway
+# z-gap is 306 mm, so the fixture passes the clearance gate too.
+create_box(683, 19000, 127, 500, 9750, -439, name="Tray-WestTrunk", obj_type="CableTray", is_segment=True, svc="tray")
+create_box(128, 19000, 147, 1100, 9750, -892, name="Busway-WestTrunk", obj_type="Busway", is_segment=True, svc="busway")
 create_box(168.3, 19000, 168.3, 1500, 9750, 2600, name="CHW-WestTrunk", obj_type="CHW", is_segment=True, svc="chw")
 
 south_perim_len = 26000 - 1584.15
 create_box(south_perim_len, 168.3, 168.3, (1584.15 + 26000) / 2, 1000, 2600, name="CHW-SouthPerimeter", obj_type="CHW", is_segment=True, svc="chw")
 
 ROW_Y = {'A': 3000, 'B': 6000, 'C': 8400, 'D': 11400, 'E': 13800, 'F': 16800}
-TRAY_Y = {'A': 3746, 'B': 6746, 'C': 9936, 'D': 12146, 'E': 14546, 'F': 18336}
+TRAY_Y = {'A': 3000, 'B': 6000, 'C': 8400, 'D': 11400, 'E': 13800, 'F': 16800}
 CHW_Y = {'A': 3000, 'B': 6000, 'C': 9200, 'D': 11400, 'E': 13800, 'F': 17600}
 ROW_END = {'A': 19200, 'B': 19800, 'C': 19400, 'D': 19800, 'E': 19200, 'F': 20200}
 CHW_END = {'A': 15900, 'B': 16500, 'C': 14900, 'D': 16500, 'E': 15900, 'F': 17500}
@@ -258,15 +260,15 @@ for r_name in "ABCDEF":
     opt_len = ROW_END[r_name] - X_START
     cx_mid_opt = (X_START + ROW_END[r_name]) / 2
 
-    create_box(opt_len, 683, 127, cx_mid_opt, TRAY_Y[r_name], 2940, name=f"Tray-Row-{r_name}", obj_type="CableTray", is_segment=True, svc="tray")
+    create_box(opt_len, 683, 127, cx_mid_opt, TRAY_Y[r_name], -439, name=f"Tray-Row-{r_name}", obj_type="CableTray", is_segment=True, svc="tray")
     feed_start_x = 500 + 341.5
     feed_len_t = X_START - feed_start_x
-    create_box(feed_len_t, 683, 127, (feed_start_x + X_START) / 2, TRAY_Y[r_name], 2940, name=f"Tray-Feed-{r_name}", obj_type="CableTray", is_segment=True, svc="tray")
+    create_box(feed_len_t, 683, 127, (feed_start_x + X_START) / 2, TRAY_Y[r_name], -439, name=f"Tray-Feed-{r_name}", obj_type="CableTray", is_segment=True, svc="tray")
 
-    create_box(opt_len, 128, 147, cx_mid_opt, orig_y, -600, name=f"Busway-Row-{r_name}", obj_type="Busway", is_segment=True, svc="busway")
+    create_box(opt_len, 128, 147, cx_mid_opt, orig_y, -892, name=f"Busway-Row-{r_name}", obj_type="Busway", is_segment=True, svc="busway")
     b_start_x = 1100 + 64
     b_len = X_START - b_start_x
-    create_box(b_len, 128, 147, (b_start_x + X_START) / 2, orig_y, -600, name=f"Busway-Feed-{r_name}", obj_type="Busway", is_segment=True, svc="busway")
+    create_box(b_len, 128, 147, (b_start_x + X_START) / 2, orig_y, -892, name=f"Busway-Feed-{r_name}", obj_type="Busway", is_segment=True, svc="busway")
 
     chw_len = CHW_END[r_name] - X_START
     cx_mid_chw = (X_START + CHW_END[r_name]) / 2
