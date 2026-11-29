@@ -4808,17 +4808,17 @@ def test_sep_gate_run24_twelve_clashes():
           "SEP collisions: 0" in out, out)
 
 
-def test_run34_cabinet_guidance_mounted():
-  print("round-34 cabinet guidance is mounted for routing workers "
-        "(official 128-cabinet set, tray+busway underfloor (B), "
+def test_run35_cabinet_guidance_mounted():
+  print("round-35 cabinet guidance is mounted for routing workers "
+        "(official 128-cabinet set, D2f+D3 on the B baseline, "
         "0/128 acceptance)")
   session = FakeSession(21600)
   session.instruction = "Route the cable tray, busway and chilled water in the data hall."
   worker = serve.Agent(session, role="worker")
   prompt = worker.system_prompt("")
-  # Round-34 section marker: this round moves tray+busway underfloor.
-  check("round-34 guidance section marker in the prompt",
-        "第 34 轮" in prompt and "本轮只做一件事" in prompt, prompt)
+  # Round-35 section marker: D2f+D3 on the B baseline.
+  check("round-35 guidance section marker in the prompt",
+        "第 35 轮" in prompt and "本轮只做一件事" in prompt, prompt)
   # The corrected coverage definition: cabinet row lengths and the
   # reach rule must still be in the prompt.
   for num in ("17400", "18000", "17600", "18400"):
@@ -4859,12 +4859,11 @@ def test_run34_cabinet_guidance_mounted():
   check("rack class IfcFurniture in the prompt",
         "IfcFurniture" in prompt
         and "不是 IfcBuildingElementProxy" in prompt, prompt)
-  # The expectation: the round-34 offline model is 389,151.8 mm
-  # (ratio ~0.670, expected ~0.6697 with zero violations); the old
-  # best is a void number, not a target.
-  check("round-34 length expectation in the prompt",
-        "389,151.8" in prompt and "0.670" in prompt
-        and "0.6697" in prompt, prompt)
+  # The expectation: the round-35 offline model is 380,427.85 mm
+  # (expected ~0.6850 with zero violations, 8,639.60 mm shorter than
+  # round 34); the old best is a void number, not a target.
+  check("round-35 length expectation in the prompt",
+        "380,427.85" in prompt and "0.6850" in prompt, prompt)
   check("old best is not a target",
         "不是目标" in prompt, prompt)
   # No frozen delivery: there is no frozen/ directory, nothing to copy
@@ -4880,16 +4879,26 @@ def test_run34_cabinet_guidance_mounted():
   # wide-obstruction threshold), the B tiers are exact (tray -439,
   # busway -892), the -1100 busway depth is refuted, there are no tray
   # feeders left, and there is no residual violation any more.
-  check("round-34 busway trunk narrowing in the prompt",
+  check("round-35 busway trunk narrowing in the prompt",
         "1090" in prompt and "1200" in prompt, prompt)
-  check("round-34 underfloor tiers in the prompt",
+  check("round-35 underfloor tiers in the prompt",
         "−439" in prompt and "−892" in prompt, prompt)
-  check("round-34 minus-1100 refuted in the prompt",
+  check("round-35 minus-1100 refuted in the prompt",
         "−1100" in prompt and "证伪" in prompt, prompt)
-  check("round-34 no tray feeders in the prompt",
+  check("round-35 no tray feeders in the prompt",
         "托盘没有馈线" in prompt, prompt)
-  check("round-34 no residual violation in the prompt",
+  check("round-35 no residual violation in the prompt",
         "没有残留违规" in prompt and "0 处违规" in prompt, prompt)
+  # The round-35 changes: CHW trunk east to x=1800, SouthPerimeter
+  # removed (stub only), CRAH-01 jog 395.70 mm, jog >= 168.3 mm rule.
+  check("round-35 CHW trunk east in the prompt",
+        "x=1800" in prompt and "1884.15" in prompt, prompt)
+  check("round-35 SouthPerimeter removed in the prompt",
+        "南侧环管已取消" in prompt and "南环管短桩" in prompt, prompt)
+  check("round-35 CRAH-01 jog in the prompt",
+        "395.70" in prompt and "CRAH-01" in prompt, prompt)
+  check("round-35 jog minimum length in the prompt",
+        "168.3" in prompt and "不得小于" in prompt, prompt)
   check("cabinet gate in the prompt",
         "/tmp/cabinet_gate.py" in prompt and "失败即停" in prompt, prompt)
   check("cabinet acceptance 0/128 in the prompt",
@@ -4933,10 +4942,10 @@ def test_run34_cabinet_guidance_mounted():
         "第 31 轮指引" not in prompt, prompt)
   check("no run-24 guidance section in the prompt",
         "第 24 轮长度指引" not in prompt, prompt)
-  check("RUN34_CABINET_GUIDANCE constant exists",
-        hasattr(serve, "RUN34_CABINET_GUIDANCE"), dir(serve))
-  check("RUN33_CABINET_GUIDANCE constant is gone",
-        not hasattr(serve, "RUN33_CABINET_GUIDANCE"), dir(serve))
+  check("RUN35_CABINET_GUIDANCE constant exists",
+        hasattr(serve, "RUN35_CABINET_GUIDANCE"), dir(serve))
+  check("RUN34_CABINET_GUIDANCE constant is gone",
+        not hasattr(serve, "RUN34_CABINET_GUIDANCE"), dir(serve))
   check("RUN25_LENGTH_GUIDANCE_AB constant is gone",
         not hasattr(serve, "RUN25_LENGTH_GUIDANCE_AB"), dir(serve))
   # P0 is untouched: the run-23 patches still lead the prompt.
@@ -5324,9 +5333,9 @@ def test_no_frozen_machinery():
           not hasattr(serve, name), dir(serve))
   # The round-30 guidance never tells the agent to copy a frozen file.
   check("guidance has no frozen copy instruction",
-        "cp frozen/solution.py" not in serve.RUN34_CABINET_GUIDANCE
-        and "cp frozen/model.ifc" not in serve.RUN34_CABINET_GUIDANCE,
-        serve.RUN34_CABINET_GUIDANCE)
+        "cp frozen/solution.py" not in serve.RUN35_CABINET_GUIDANCE
+        and "cp frozen/model.ifc" not in serve.RUN35_CABINET_GUIDANCE,
+        serve.RUN35_CABINET_GUIDANCE)
   # The run-29 fixture stays on disk as a regression control, but the
   # harness no longer reads it at run time.
   check("serve.py never references the run29 fixture path",
@@ -5852,7 +5861,7 @@ async def main():
   test_run24_offline_variants()
   test_conn_gate_run25_replay()
   test_sep_gate_run24_twelve_clashes()
-  test_run34_cabinet_guidance_mounted()
+  test_run35_cabinet_guidance_mounted()
   test_run25_A_variant_gates()
   test_run25_AB_variant_gates()
   test_layered_ranking()
