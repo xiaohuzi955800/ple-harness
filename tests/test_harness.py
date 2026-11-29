@@ -4808,18 +4808,17 @@ def test_sep_gate_run24_twelve_clashes():
           "SEP collisions: 0" in out, out)
 
 
-def test_run33_cabinet_guidance_mounted():
-  print("round-33 cabinet guidance is mounted for routing workers "
-        "(official 128-cabinet set, busway trunk narrowed, trunk ends "
-        "trimmed, 0/128 acceptance)")
+def test_run34_cabinet_guidance_mounted():
+  print("round-34 cabinet guidance is mounted for routing workers "
+        "(official 128-cabinet set, tray+busway underfloor (B), "
+        "0/128 acceptance)")
   session = FakeSession(21600)
   session.instruction = "Route the cable tray, busway and chilled water in the data hall."
   worker = serve.Agent(session, role="worker")
   prompt = worker.system_prompt("")
-  # Round-33 section marker: this round fixes the sprinkler violation
-  # and trims the trunk ends on the official set.
-  check("round-33 guidance section marker in the prompt",
-        "第 33 轮" in prompt and "本轮只修三件事" in prompt, prompt)
+  # Round-34 section marker: this round moves tray+busway underfloor.
+  check("round-34 guidance section marker in the prompt",
+        "第 34 轮" in prompt and "本轮只做一件事" in prompt, prompt)
   # The corrected coverage definition: cabinet row lengths and the
   # reach rule must still be in the prompt.
   for num in ("17400", "18000", "17600", "18400"):
@@ -4851,7 +4850,7 @@ def test_run33_cabinet_guidance_mounted():
         "A 15900、B 16500、C 14900、D 16500、E 15900、F 17500" in prompt,
         prompt)
   check("stacked clearance 300 mm in the prompt",
-        "至少 300 毫米" in prompt and "181.7" in prompt, prompt)
+        "至少 300 毫米" in prompt and "306 毫米" in prompt, prompt)
   # The modelling corrections from step 0.
   check("CRAH height 2000 in the prompt",
         "CRAH 高 2000" in prompt and "不是 2500" in prompt, prompt)
@@ -4860,12 +4859,12 @@ def test_run33_cabinet_guidance_mounted():
   check("rack class IfcFurniture in the prompt",
         "IfcFurniture" in prompt
         and "不是 IfcBuildingElementProxy" in prompt, prompt)
-  # The expectation: the round-33 offline model is 394,441.8 mm
-  # (ratio ~0.661, expected ~0.6550 with one violation left); the old
+  # The expectation: the round-34 offline model is 389,151.8 mm
+  # (ratio ~0.670, expected ~0.6697 with zero violations); the old
   # best is a void number, not a target.
-  check("round-33 length expectation in the prompt",
-        "394,441.8" in prompt and "0.661" in prompt
-        and "0.6550" in prompt, prompt)
+  check("round-34 length expectation in the prompt",
+        "389,151.8" in prompt and "0.670" in prompt
+        and "0.6697" in prompt, prompt)
   check("old best is not a target",
         "不是目标" in prompt, prompt)
   # No frozen delivery: there is no frozen/ directory, nothing to copy
@@ -4877,26 +4876,31 @@ def test_run33_cabinet_guidance_mounted():
         "4f26aee1" not in prompt and "bd98c850" not in prompt, prompt)
   check("no frozen-delivery wording in the prompt",
         "冻结哈希" not in prompt and "原样复制" not in prompt, prompt)
-  # The round-33 changes: busway trunk narrowed below the 1200 mm
-  # wide-obstruction threshold, trunk ends trimmed to the outermost
-  # takeoffs, and the headroom residual documented (not fixed).
-  check("round-33 busway trunk narrowing in the prompt",
+  # The round-34 changes: busway trunk stays 1090 (below the 1200 mm
+  # wide-obstruction threshold), the B tiers are exact (tray -439,
+  # busway -892), the -1100 busway depth is refuted, there are no tray
+  # feeders left, and there is no residual violation any more.
+  check("round-34 busway trunk narrowing in the prompt",
         "1090" in prompt and "1200" in prompt, prompt)
-  check("round-33 trunk-end trimming in the prompt",
-        "7,032" in prompt, prompt)
-  check("round-33 headroom residual documented in the prompt",
-        "无低成本解法" in prompt and "预期官方仍计" in prompt
-        and "1 处违规" in prompt, prompt)
+  check("round-34 underfloor tiers in the prompt",
+        "−439" in prompt and "−892" in prompt, prompt)
+  check("round-34 minus-1100 refuted in the prompt",
+        "−1100" in prompt and "证伪" in prompt, prompt)
+  check("round-34 no tray feeders in the prompt",
+        "托盘没有馈线" in prompt, prompt)
+  check("round-34 no residual violation in the prompt",
+        "没有残留违规" in prompt and "0 处违规" in prompt, prompt)
   check("cabinet gate in the prompt",
         "/tmp/cabinet_gate.py" in prompt and "失败即停" in prompt, prompt)
   check("cabinet acceptance 0/128 in the prompt",
         "0/128" in prompt and "逐柜缺失" in prompt, prompt)
   # The clearance gate: a sixth gate, fail-stop, checking every
   # cross-service pair's three-axis gaps plus elevations and columns.
+  # Under B there are no candidates and no exemptions at all.
   check("clearance gate in the prompt",
         "/tmp/clearance_gate.py" in prompt and "第六道门禁" in prompt, prompt)
-  check("clearance exemption is six feeder x west-trunk pairs only",
-        "6 对" in prompt and "托盘馈线 × 冷水西干管" in prompt, prompt)
+  check("clearance zero candidates under B in the prompt",
+        "候选 0" in prompt and "豁免 0" in prompt, prompt)
   check("no 0/112 acceptance left in the prompt",
         "0/112" not in prompt, prompt)
   # The old round-30 numbers must ALL be gone — the agent must not
@@ -4921,16 +4925,18 @@ def test_run33_cabinet_guidance_mounted():
               "16308", "14703", "16305", "339,079"):
     check(f"void east-end number {num} still absent from the prompt",
           num not in prompt, prompt)
+  check("no run-33 guidance section in the prompt",
+        "第 33 轮指引" not in prompt, prompt)
   check("no run-32 guidance section in the prompt",
         "第 32 轮指引" not in prompt, prompt)
   check("no run-31 guidance section in the prompt",
         "第 31 轮指引" not in prompt, prompt)
   check("no run-24 guidance section in the prompt",
         "第 24 轮长度指引" not in prompt, prompt)
-  check("RUN33_CABINET_GUIDANCE constant exists",
-        hasattr(serve, "RUN33_CABINET_GUIDANCE"), dir(serve))
-  check("RUN32_CABINET_GUIDANCE constant is gone",
-        not hasattr(serve, "RUN32_CABINET_GUIDANCE"), dir(serve))
+  check("RUN34_CABINET_GUIDANCE constant exists",
+        hasattr(serve, "RUN34_CABINET_GUIDANCE"), dir(serve))
+  check("RUN33_CABINET_GUIDANCE constant is gone",
+        not hasattr(serve, "RUN33_CABINET_GUIDANCE"), dir(serve))
   check("RUN25_LENGTH_GUIDANCE_AB constant is gone",
         not hasattr(serve, "RUN25_LENGTH_GUIDANCE_AB"), dir(serve))
   # P0 is untouched: the run-23 patches still lead the prompt.
@@ -5318,9 +5324,9 @@ def test_no_frozen_machinery():
           not hasattr(serve, name), dir(serve))
   # The round-30 guidance never tells the agent to copy a frozen file.
   check("guidance has no frozen copy instruction",
-        "cp frozen/solution.py" not in serve.RUN33_CABINET_GUIDANCE
-        and "cp frozen/model.ifc" not in serve.RUN33_CABINET_GUIDANCE,
-        serve.RUN33_CABINET_GUIDANCE)
+        "cp frozen/solution.py" not in serve.RUN34_CABINET_GUIDANCE
+        and "cp frozen/model.ifc" not in serve.RUN34_CABINET_GUIDANCE,
+        serve.RUN34_CABINET_GUIDANCE)
   # The run-29 fixture stays on disk as a regression control, but the
   # harness no longer reads it at run time.
   check("serve.py never references the run29 fixture path",
@@ -5837,7 +5843,7 @@ async def main():
   test_run24_offline_variants()
   test_conn_gate_run25_replay()
   test_sep_gate_run24_twelve_clashes()
-  test_run33_cabinet_guidance_mounted()
+  test_run34_cabinet_guidance_mounted()
   test_run25_A_variant_gates()
   test_run25_AB_variant_gates()
   test_layered_ranking()
