@@ -4860,12 +4860,12 @@ def test_run33_cabinet_guidance_mounted():
   check("rack class IfcFurniture in the prompt",
         "IfcFurniture" in prompt
         and "不是 IfcBuildingElementProxy" in prompt, prompt)
-  # The expectation: the round-33 offline model is 396,541.8 mm
-  # (ratio ~0.657, expected ~0.6515 with one violation left); the old
+  # The expectation: the round-33 offline model is 394,441.8 mm
+  # (ratio ~0.661, expected ~0.6550 with one violation left); the old
   # best is a void number, not a target.
   check("round-33 length expectation in the prompt",
-        "396,541.8" in prompt and "0.657" in prompt
-        and "0.6515" in prompt, prompt)
+        "394,441.8" in prompt and "0.661" in prompt
+        and "0.6550" in prompt, prompt)
   check("old best is not a target",
         "不是目标" in prompt, prompt)
   # No frozen delivery: there is no frozen/ directory, nothing to copy
@@ -4883,7 +4883,7 @@ def test_run33_cabinet_guidance_mounted():
   check("round-33 busway trunk narrowing in the prompt",
         "1090" in prompt and "1200" in prompt, prompt)
   check("round-33 trunk-end trimming in the prompt",
-        "4,932" in prompt, prompt)
+        "7,032" in prompt, prompt)
   check("round-33 headroom residual documented in the prompt",
         "无低成本解法" in prompt and "预期官方仍计" in prompt
         and "1 处违规" in prompt, prompt)
