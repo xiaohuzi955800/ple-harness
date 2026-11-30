@@ -4808,17 +4808,17 @@ def test_sep_gate_run24_twelve_clashes():
           "SEP collisions: 0" in out, out)
 
 
-def test_run35_cabinet_guidance_mounted():
-  print("round-35 cabinet guidance is mounted for routing workers "
-        "(official 128-cabinet set, D2f+D3 on the B baseline, "
+def test_run36_cabinet_guidance_mounted():
+  print("round-36 cabinet guidance is mounted for routing workers "
+        "(official 128-cabinet set, D1+D2f on the B baseline, "
         "0/128 acceptance)")
   session = FakeSession(21600)
   session.instruction = "Route the cable tray, busway and chilled water in the data hall."
   worker = serve.Agent(session, role="worker")
   prompt = worker.system_prompt("")
-  # Round-35 section marker: D2f+D3 on the B baseline.
-  check("round-35 guidance section marker in the prompt",
-        "第 35 轮" in prompt and "本轮只做一件事" in prompt, prompt)
+  # Round-36 section marker: D1+D2f on the B baseline.
+  check("round-36 guidance section marker in the prompt",
+        "第 36 轮" in prompt and "D1+D2f" in prompt, prompt)
   # The corrected coverage definition: cabinet row lengths and the
   # reach rule must still be in the prompt.
   for num in ("17400", "18000", "17600", "18400"):
@@ -4844,11 +4844,10 @@ def test_run35_cabinet_guidance_mounted():
         "只盖到中心不算" in prompt, prompt)
   # The two round-31 rules from the step-0 attribution.
   check("CHW header ends at the easternmost CRAH, not the row end",
-        "只到该排最东 in-row CRAH" in prompt
+        "只到该对最东 in-row CRAH" in prompt
         and "不许延到排端" in prompt, prompt)
-  check("CHW easternmost CRAH centres in the prompt",
-        "A 15900、B 16500、C 14900、D 16500、E 15900、F 17500" in prompt,
-        prompt)
+  check("CHW shared-header east ends in the prompt",
+        "AB 对 17402、CD 对 16500、EF 对 17500" in prompt, prompt)
   check("stacked clearance 300 mm in the prompt",
         "至少 300 毫米" in prompt and "306 毫米" in prompt, prompt)
   # The modelling corrections from step 0.
@@ -4862,8 +4861,8 @@ def test_run35_cabinet_guidance_mounted():
   # The expectation: the round-35 offline model is 380,427.85 mm
   # (expected ~0.6850 with zero violations, 8,639.60 mm shorter than
   # round 34); the old best is a void number, not a target.
-  check("round-35 length expectation in the prompt",
-        "380,427.85" in prompt and "0.6850" in prompt, prompt)
+  check("round-36 length expectation in the prompt",
+        "362,528.80" in prompt and "0.7188" in prompt, prompt)
   check("old best is not a target",
         "不是目标" in prompt, prompt)
   # No frozen delivery: there is no frozen/ directory, nothing to copy
@@ -4889,15 +4888,23 @@ def test_run35_cabinet_guidance_mounted():
         "托盘没有馈线" in prompt, prompt)
   check("round-35 no residual violation in the prompt",
         "没有残留违规" in prompt and "0 处违规" in prompt, prompt)
-  # The round-35 changes: CHW trunk east to x=1800, SouthPerimeter
-  # removed (stub only), CRAH-01 jog 395.70 mm, jog >= 168.3 mm rule.
-  check("round-35 CHW trunk east in the prompt",
-        "x=1800" in prompt and "1884.15" in prompt, prompt)
-  check("round-35 SouthPerimeter removed in the prompt",
+  # The round-36 changes: CHW shared headers AB/CD/EF, trunk back to
+  # x=1500, SouthPerimeter removed (stub only), CRAH-01 branch moved to
+  # x=1331.7 (no 395.70 mm jog any more), jog >= 168.3 mm rule.
+  check("round-36 CHW shared headers in the prompt",
+        "AB 4500" in prompt and "CD 10300" in prompt
+        and "EF 15700" in prompt, prompt)
+  check("round-36 CHW trunk back to x=1500 in the prompt",
+        "x=1500" in prompt and "1584.15" in prompt, prompt)
+  check("round-36 SouthPerimeter removed in the prompt",
         "南侧环管已取消" in prompt and "南环管短桩" in prompt, prompt)
-  check("round-35 CRAH-01 jog in the prompt",
-        "395.70" in prompt and "CRAH-01" in prompt, prompt)
-  check("round-35 jog minimum length in the prompt",
+  check("round-36 CRAH-01 branch fix in the prompt",
+        "1331.7" in prompt and "1415.85" in prompt, prompt)
+  check("round-36 CRAH-01 jog is gone in the prompt",
+        "不要再加第 35 次那段 395.70 毫米 jog" in prompt, prompt)
+  check("round-36 D1 branch table in the prompt",
+        "1837.85" in prompt and "1419.85" in prompt, prompt)
+  check("round-36 jog minimum length in the prompt",
         "168.3" in prompt and "不得小于" in prompt, prompt)
   check("cabinet gate in the prompt",
         "/tmp/cabinet_gate.py" in prompt and "失败即停" in prompt, prompt)
@@ -4934,6 +4941,8 @@ def test_run35_cabinet_guidance_mounted():
               "16308", "14703", "16305", "339,079"):
     check(f"void east-end number {num} still absent from the prompt",
           num not in prompt, prompt)
+  check("no run-35 guidance section in the prompt",
+        "第 35 轮指引" not in prompt, prompt)
   check("no run-33 guidance section in the prompt",
         "第 33 轮指引" not in prompt, prompt)
   check("no run-32 guidance section in the prompt",
@@ -4942,10 +4951,10 @@ def test_run35_cabinet_guidance_mounted():
         "第 31 轮指引" not in prompt, prompt)
   check("no run-24 guidance section in the prompt",
         "第 24 轮长度指引" not in prompt, prompt)
-  check("RUN35_CABINET_GUIDANCE constant exists",
-        hasattr(serve, "RUN35_CABINET_GUIDANCE"), dir(serve))
-  check("RUN34_CABINET_GUIDANCE constant is gone",
-        not hasattr(serve, "RUN34_CABINET_GUIDANCE"), dir(serve))
+  check("RUN36_CABINET_GUIDANCE constant exists",
+        hasattr(serve, "RUN36_CABINET_GUIDANCE"), dir(serve))
+  check("RUN35_CABINET_GUIDANCE constant is gone",
+        not hasattr(serve, "RUN35_CABINET_GUIDANCE"), dir(serve))
   check("RUN25_LENGTH_GUIDANCE_AB constant is gone",
         not hasattr(serve, "RUN25_LENGTH_GUIDANCE_AB"), dir(serve))
   # P0 is untouched: the run-23 patches still lead the prompt.
@@ -5333,9 +5342,9 @@ def test_no_frozen_machinery():
           not hasattr(serve, name), dir(serve))
   # The round-30 guidance never tells the agent to copy a frozen file.
   check("guidance has no frozen copy instruction",
-        "cp frozen/solution.py" not in serve.RUN35_CABINET_GUIDANCE
-        and "cp frozen/model.ifc" not in serve.RUN35_CABINET_GUIDANCE,
-        serve.RUN35_CABINET_GUIDANCE)
+        "cp frozen/solution.py" not in serve.RUN36_CABINET_GUIDANCE
+        and "cp frozen/model.ifc" not in serve.RUN36_CABINET_GUIDANCE,
+        serve.RUN36_CABINET_GUIDANCE)
   # The run-29 fixture stays on disk as a regression control, but the
   # harness no longer reads it at run time.
   check("serve.py never references the run29 fixture path",
@@ -5861,7 +5870,7 @@ async def main():
   test_run24_offline_variants()
   test_conn_gate_run25_replay()
   test_sep_gate_run24_twelve_clashes()
-  test_run35_cabinet_guidance_mounted()
+  test_run36_cabinet_guidance_mounted()
   test_run25_A_variant_gates()
   test_run25_AB_variant_gates()
   test_layered_ranking()
