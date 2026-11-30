@@ -2964,7 +2964,7 @@ def _row_span(boxes, row_i, row_bands, x0, x1):
     elo, ehi = lo - REACH_MM, hi + REACH_MM
     ivs = []
     for (mn, mx) in boxes:
-        if mn[1] > ehi or mx[1] < elo:
+        if _um(mn[1]) > _um(ehi) or _um(mx[1]) < _um(elo):
             continue
         lo_x, hi_x = max(mn[0], x0), min(mx[0], x1)
         if hi_x > lo_x:
@@ -2972,7 +2972,7 @@ def _row_span(boxes, row_i, row_bands, x0, x1):
     ivs.sort()
     merged = []
     for lo_x, hi_x in ivs:
-        if merged and lo_x <= merged[-1][1]:
+        if merged and _um(lo_x) <= _um(merged[-1][1]):
             merged[-1] = (merged[-1][0], max(merged[-1][1], hi_x))
         else:
             merged.append((lo_x, hi_x))
@@ -3000,6 +3000,14 @@ def _row_definition(rows):
             s, e = _v(r['start']), _v(r['end'])
             defs[name] = (s[0], e[0] - s[0])
     return defs
+
+
+UM = 1000  # integer micrometres per millimetre
+
+
+def _um(x):
+    # Round a millimetre value to the nearest integer micrometre.
+    return int(round(x * UM))
 
 
 def _aabb_dist(a_min, a_max, b_min, b_max):
@@ -3031,7 +3039,7 @@ def _components(boxes, tol):
 
     for i in range(len(boxes)):
         for j in range(i + 1, len(boxes)):
-            if _aabb_dist(boxes[i][0], boxes[i][1], boxes[j][0], boxes[j][1]) <= tol:
+            if _um(_aabb_dist(boxes[i][0], boxes[i][1], boxes[j][0], boxes[j][1])) <= _um(tol):
                 parent[find(i)] = find(j)
     return len({find(i) for i in range(len(boxes))})
 
@@ -3057,7 +3065,7 @@ def _closest_break(boxes, tol):
 
     for i in range(n):
         for j in range(i + 1, n):
-            if _aabb_dist(boxes[i][0], boxes[i][1], boxes[j][0], boxes[j][1]) <= tol:
+            if _um(_aabb_dist(boxes[i][0], boxes[i][1], boxes[j][0], boxes[j][1])) <= _um(tol):
                 parent[find(i)] = find(j)
     best = None
     for i in range(n):
@@ -3328,7 +3336,7 @@ def main():
             if boxes[svc]:
                 d = min(_pt_aabb_dist2d(entry, b[0], b[1]) for b in boxes[svc])
                 print(f"CONN {svc}: entry distance {d:.0f} mm")
-                if d > ENTRY_TOL:
+                if _um(d) > _um(ENTRY_TOL):
                     problems.append(f"{svc}: nothing within {ENTRY_TOL:.0f} mm of the entry ({d:.0f} mm) — the network is not fed")
         rows = routing.get('rows', [])
         row_defs = _row_definition(rows)
@@ -3358,7 +3366,7 @@ def main():
             if not segs['chw']:
                 break
             d = min(_pt_aabb_dist2d(p, b[0], b[1]) for b in boxes['chw'])
-            if d > CRAH_TOL:
+            if _um(d) > _um(CRAH_TOL):
                 problems.append(f"CRAH at {tuple(int(v) for v in p)} is {d:.0f} mm from the nearest CHW segment (needs {CRAH_TOL:.0f} mm)")
     if problems:
         for p in problems:
@@ -3380,6 +3388,17 @@ try:
 except Exception as exc:
     print(f"SEP_GATE: SKIP (ifcopenshell unavailable: {exc})")
     sys.exit(0)
+
+UM = 1000  # integer micrometres per millimetre
+
+
+def _um(x):
+    # Round a millimetre value to the nearest integer micrometre.
+    # IFC coordinates carry at most 2 decimals; AABB float noise is
+    # ~1e-12 mm, so rounding recovers the exact intended value and
+    # turns threshold comparisons into exact integer arithmetic.
+    return int(round(x * UM))
+
 
 CLASH_TOL = 2.0
 # Clash-count tolerance (run 25): the grader counts ANY positive overlap
@@ -3716,7 +3735,7 @@ def main():
                         # face, but it never reaches this code: the clash
                         # filter above already excluded it (zero overlap).
                         inside = all(
-                            mnb[k] - CLASH_TOL <= e[k] <= mxb[k] + CLASH_TOL
+                            _um(mnb[k] - CLASH_TOL) <= _um(e[k]) <= _um(mxb[k] + CLASH_TOL)
                             for k in range(3))
                         if not inside:
                             continue
@@ -3733,7 +3752,7 @@ def main():
                         # Starts-inside: moving this endpoint to the
                         # face would leave ~zero length, so the segment
                         # is embedded in the box, not overshooting it.
-                        if abs(face - other[axis]) <= CLASH_TOL:
+                        if _um(abs(face - other[axis])) <= _um(CLASH_TOL):
                             lo = min(e1[axis], e2[axis])
                             hi = max(e1[axis], e2[axis])
                             cand = (2 * half, a, b, axis, e, face, lo, hi)
@@ -3746,7 +3765,7 @@ def main():
                         if axis == short_axis:
                             continue
                         # An endpoint already on the face has no move.
-                        if abs(e[axis] - face) <= CLASH_TOL:
+                        if _um(abs(e[axis] - face)) <= _um(CLASH_TOL):
                             continue
                         cand = (2 * half, a, b, axis, e, face)
                         if best is None or cand[0] < best[0]:
@@ -3880,7 +3899,7 @@ def main():
             prof = profiles[svc]
             expect = prof.get('height') or prof.get('od_insulated') or prof.get('od')
         if expect is not None:
-            if abs(vertical - expect) > CLASH_TOL:
+            if _um(abs(vertical - expect)) > _um(CLASH_TOL):
                 problems.append(
                     f"{svc} segment {product.Name or product.is_a()} is {vertical:.0f} mm tall but its profile is {expect:.0f} mm high — the profile is oriented wrong")
                 break
@@ -3894,7 +3913,7 @@ def main():
         else:
             prof = sorted([axes[0][1], axes[1][1]])
             expect = 2 * prof[0]
-            if vertical > expect + CLASH_TOL:
+            if _um(vertical) > _um(expect + CLASH_TOL):
                 problems.append(
                     f"{svc} segment {product.Name or product.is_a()} is {vertical:.0f} mm tall but its profile is only {expect:.0f} mm high — the profile is oriented wrong (width standing vertical)")
                 break
@@ -4024,7 +4043,7 @@ def main():
             continue  # vertical drop: may go below
         if a_max[2] <= 0:
             continue  # under-floor segment: the plenum, not the hall
-        if a_min[2] < MIN_CLEAR_HEIGHT:
+        if _um(a_min[2]) < _um(MIN_CLEAR_HEIGHT):
             problems.append(
                 f"{svc} segment {product.Name or product.is_a()} bottom is at {a_min[2]:.0f} mm, below the {MIN_CLEAR_HEIGHT:.0f} mm clear height")
             break
@@ -4133,6 +4152,23 @@ assert OFFICIAL_TOTAL == 128
 MATCH_CX_TOL = 100.0   # 中心 x 容差
 MATCH_W_TOL = 50.0     # 宽度容差（C1 600 与 N1 800 相差 200，不会误配）
 MATCH_CY_TOL = 600.0   # 排归属容差（排距 ≥2400）
+
+# Comparison method (R2 item 7): all threshold comparisons are done in
+# INTEGER MICROMETRES, not floats. IFC coordinates have at most 2
+# decimals, and AABB float noise is ~1e-12 mm, so rounding a value to
+# the nearest micrometre (0.001 mm) recovers the exact intended value
+# and makes every comparison exact integer arithmetic. A value that is
+# genuinely 1e-7 mm over a threshold (e.g. 600.0000001) rounds to the
+# threshold itself -- that is below the model's meaningful precision
+# (coordinates are specified to 0.01 mm) and is treated as on-threshold.
+# The 0.5 mm union/coverage slack is 500 um, kept as an explicit
+# integer, not a float.
+UM = 1000  # micrometres per millimetre
+
+
+def _um(x):
+    # Round a millimetre value to the nearest integer micrometre.
+    return int(round(x * UM))
 
 
 def _v(p):
@@ -4281,7 +4317,7 @@ def _union(intervals):
     ivs = sorted((a, b) for a, b in intervals if b > a)
     out = []
     for a, b in ivs:
-        if out and a <= out[-1][1] + 0.5:
+        if out and _um(a) <= _um(out[-1][1]) + 500:
             out[-1] = (out[-1][0], max(out[-1][1], b))
         else:
             out.append((a, b))
@@ -4296,7 +4332,7 @@ def _covered(union, x0, x1):
         return False, x1 - x0, x1 - x0
     # 全盖 ⟺ 存在一个区间 [a,b] 使 a <= x0 且 b >= x1（区间已合并）。
     for a, b in union:
-        if a <= x0 + 0.5 and b >= x1 - 0.5:
+        if _um(a) <= _um(x0) + 500 and _um(b) >= _um(x1) - 500:
             return True, 0.0, 0.0
     east_gap = max(0.0, x1 - max(b for _, b in union))
     west_gap = max(0.0, min(a for a, _ in union) - x0)
@@ -4351,7 +4387,7 @@ def main():
     rack_cys = sorted((amin[1] + amax[1]) / 2.0 for _, amin, amax in racks)
     clusters = []
     for cy in rack_cys:
-        if clusters and cy - clusters[-1][-1] <= MATCH_CY_TOL:
+        if clusters and _um(cy - clusters[-1][-1]) <= _um(MATCH_CY_TOL):
             clusters[-1].append(cy)
         else:
             clusters.append([cy])
@@ -4359,7 +4395,7 @@ def main():
     for cl in clusters:
         med = sorted(cl)[len(cl) // 2]
         row = min(ROW_Y, key=lambda r: abs(ROW_Y[r] - med))
-        if abs(ROW_Y[row] - med) <= MATCH_CY_TOL and row not in derived_centre:
+        if _um(abs(ROW_Y[row] - med)) <= _um(MATCH_CY_TOL) and row not in derived_centre:
             derived_centre[row] = med
     print(f"CABINET derived centrelines: "
           + " ".join(f"{r}={derived_centre[r]:.0f}" for r in sorted(derived_centre)))
@@ -4376,7 +4412,7 @@ def main():
         w = amax[0] - amin[0]
         row = min(derived_centre, key=lambda r: abs(derived_centre[r] - cy)) \
             if derived_centre else None
-        if row is not None and abs(derived_centre[row] - cy) <= MATCH_CY_TOL:
+        if row is not None and _um(abs(derived_centre[row] - cy)) <= _um(MATCH_CY_TOL):
             by_row[row].append((name, cx, w))
         else:
             unassigned.append((name, cx, cy))
@@ -4399,7 +4435,7 @@ def main():
             unassigned_segs.append((p.Name or svc, cy))
             continue
         row = min(derived_centre, key=lambda r: abs(derived_centre[r] - cy))
-        if abs(derived_centre[row] - cy) <= MATCH_CY_TOL:
+        if _um(abs(derived_centre[row] - cy)) <= _um(MATCH_CY_TOL):
             segs[svc].append((row, amin[0], amax[0]))
         else:
             unassigned_segs.append((p.Name or svc, cy))
@@ -4433,7 +4469,7 @@ def main():
             for i, (name, cx, w) in enumerate(members):
                 if i in used:
                     continue
-                if abs(cx - ocx) <= MATCH_CX_TOL and abs(w - ow) <= MATCH_W_TOL:
+                if _um(abs(cx - ocx)) <= _um(MATCH_CX_TOL) and _um(abs(w - ow)) <= _um(MATCH_W_TOL):
                     if best is None or abs(cx - ocx) < abs(members[best][1] - ocx):
                         best = i
             if best is None:
