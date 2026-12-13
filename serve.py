@@ -3340,6 +3340,22 @@ def main():
         except Exception as exc:
             routing = None
             print(f"CONN routing.json: not usable ({exc}) — coverage checks skipped")
+    # Fail closed (2026-12-13, tier-2 task #3): without the target
+    # layout (ground_truth.json from the drawings) the coverage
+    # denominator is unknown, and measuring against the agent's own
+    # routing.json is self-consistent by construction — task #3 built
+    # the previous task's 6-row layout, passed every local gate
+    # against its own declaration, and failed the official gate_2
+    # (4 target rows; CHW C 0.786 / D 0.725 < 0.8). Routing.json
+    # numbers below are diagnostics only; they can never PASS.
+    if source != 'ground_truth.json':
+        problems.append(
+            'target layout unknown: no usable ground_truth.json, so '
+            'per-row coverage denominators cannot come from the target '
+            'layout — coverage measured against the agent-declared '
+            'routing.json is diagnostic only and does not pass '
+            '(fail-closed; do not edit ground_truth.json to match '
+            'the model)')
     if routing:
         print(f"CONN measuring against {source}")
         entry = _v(routing['entry'])
@@ -3360,16 +3376,43 @@ def main():
                 # routing.json fallback: no band drawn, use y_centre +/- 600
                 yc = _v(r['start'])[1]
                 row_bands.append((yc - 600.0, yc + 600.0))
+        seen_row_names = set()
         for ri, row in enumerate(rows):
             name = row.get('name', '?')
+            # Fail closed on an unidentifiable row or a non-positive
+            # denominator (2026-12-13): never guess a row name or
+            # divide by a layout length that is not there.
+            if not name or name == '?' or name in seen_row_names:
+                problems.append(
+                    f"row {name!r}: unidentifiable or duplicate row "
+                    'name in the target layout — coverage cannot be '
+                    'verified (fail-closed)')
+                continue
+            seen_row_names.add(name)
             x0, length = row_defs[name]
+            if length <= 0:
+                problems.append(
+                    f"row {name}: target-layout length {length:.0f} mm "
+                    'is not positive — coverage denominator unknown '
+                    '(fail-closed)')
+                continue
             for svc in ('tray', 'busway', 'chw'):
                 span, ivs = _row_span(boxes[svc], ri, row_bands, x0, x0 + length)
-                cov = span / length if length > 0 else 0.0
+                cov = span / length
                 ivs_s = ','.join(f"[{a:.0f},{b:.0f}]" for a, b in ivs)
                 print(f"CONN row {name}: {svc} coverage {cov * 100:.1f}% (span {span:.0f}/{length:.0f} mm, intervals {ivs_s})")
-                if cov < ROW_MIN:
+                # Judge on integer micrometres, never on the rounded
+                # percentage: cov < 0.8  <=>  span_um * 5 < length_um * 4.
+                if _um(span) * 5 < _um(length) * 4:
                     problems.append(f"row {name}: {svc} covers only {cov:.0%} (needs {ROW_MIN:.0%})")
+                elif _um(span) * 10 < _um(length) * 9:
+                    # 0.80-0.90 warning band: PASS, but named — the
+                    # official denominator (cabinet bbox) differs from
+                    # the drawn length by tens of mm, so a row this
+                    # close to 0.8 is one layout correction from FAIL.
+                    print(f"CONN WARNING: row {name}: {svc} coverage "
+                          f"{cov * 100:.1f}% (span {span:.0f}/{length:.0f} mm) "
+                          'is in the 80-90% warning band')
         if not segs['chw']:
             print("CONN note: no CHW segments, CRAH reach not checked")
         for crah in routing.get('crahs', []):
@@ -5160,6 +5203,7 @@ def _connectivity_gate_scores(out: str) -> dict:
     return {}
   components = {}
   rows_below_80 = 0
+  rows_warn_band = 0
   length_mm = None
   lengths_mm = {}
   segments = {}
@@ -5200,6 +5244,8 @@ def _connectivity_gate_scores(out: str) -> dict:
         length_mm = int(float(line.split(":")[1].split()[0]))
       except (IndexError, ValueError):
         pass
+    if line.startswith("CONN WARNING:") and "warning band" in line:
+      rows_warn_band += 1
     if line.startswith("CONN WARNING:") and "classified by Name" in line:
       try:
         # The gate prints "CONN WARNING: 6 segment(s) classified by Name
@@ -5213,6 +5259,7 @@ def _connectivity_gate_scores(out: str) -> dict:
   if "CONN_GATE: PASS" not in out and "CONN_GATE: FAIL" not in out:
     return {}
   return {"components": components, "rows_below_80": rows_below_80,
+          "rows_warn_band": rows_warn_band,
           "length_mm": length_mm, "lengths_mm": lengths_mm,
           "segments": segments, "name_fallback": name_fallback}
 
@@ -5475,6 +5522,10 @@ def _gate_verdict_lines(
         conn_line += (
             f" WARNING: {scores['name_fallback']} segment(s) classified by"
             " Name fallback (grader uses ObjectType) — set ObjectType exactly")
+      if scores.get("rows_warn_band", 0):
+        conn_line += (
+            f" WARNING: {scores['rows_warn_band']} row/service coverage(s) "
+            "in the 80-90% warning band")
       lines.append(conn_line)
     elif scores is not None and name == "Cabinet":
       if not scores.get("cabinet_applicable", True):
@@ -5538,6 +5589,7 @@ def _gate_score_vector(unit: dict, ifc: dict, sep: dict, conn: dict,
       "max_components": max(components.values()) if components else 0,
       "components": dict(components),
       "rows_below_80": conn.get("rows_below_80", 0),
+      "rows_warn_band": conn.get("rows_warn_band", 0),
       # Cabinet service (round 31): missing official cabinets and the gate's own
       # ok flag. A model with no racks on a cabinet-row task reports
       # missing 128 (every official cabinet missing) and ok False,

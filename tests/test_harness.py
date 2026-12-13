@@ -797,6 +797,7 @@ def test_regression_guard():
         == {"unit_ok": True, "ifc_ok": True, "frame_ok": True,
             "clashes": 10, "max_components": 5,
             "components": {"tray": 5}, "rows_below_80": 2,
+            "rows_warn_band": 0,
             # No "CONN total:" line in this canned output, so the
             # length is unknown, not zero (run 21). No per-service
             # lines either, so the per-service maps are empty (run 22).
@@ -947,7 +948,8 @@ async def test_conn_gate():
                    # line is parsed (run 22). No "CONN WARNING:" line, so
                    # no Name fallback (run 22+).
                    "length_mm": None, "lengths_mm": {"tray": 23000},
-                   "segments": {"tray": 1}, "name_fallback": 0}, scores)
+                   "segments": {"tray": 1}, "name_fallback": 0,
+                   "rows_warn_band": 0}, scores)
   check("tool error is inconclusive",
         (await serve._connectivity_gate(worker))[0] == "")
 
@@ -1489,6 +1491,30 @@ def _build_test_ifc(path, segments):
   model.write(path)
 
 
+def _seed_synthetic_gt(workdir):
+  """Write a ground_truth.json equivalent to output/routing.json.
+
+  Since 2026-12-13 the connectivity gate fails closed without the
+  target layout, so synthetic cases that declare their layout in
+  routing.json must also seed it as the target layout — the test's
+  declared rows ARE the target rows for these synthetic halls.
+  """
+  import json
+  routing_path = os.path.join(workdir, "output", "routing.json")
+  gt_path = os.path.join(workdir, "ground_truth.json")
+  if not os.path.isfile(routing_path) or os.path.isfile(gt_path):
+    return
+  routing = json.load(open(routing_path))
+  rows = [{"name": r["name"], "x_start": r["start"][0],
+           "x_end": r["end"][0], "y_centre": r["start"][1],
+           "y_band": [r["start"][1] - 600, r["start"][1] + 600]}
+          for r in routing.get("rows", [])]
+  json.dump({"valid": True, "rows": rows,
+             "crahs": [{"x": c[0], "y": c[1]}
+                       for c in routing.get("crahs", [])],
+             "entry_drawn": {"xy": routing["entry"][:2]}},
+            open(gt_path, "w"))
+
 def test_conn_gate_real_ifc():
   print("connectivity gate on real IFC files")
   try:
@@ -1501,6 +1527,7 @@ def test_conn_gate_real_ifc():
   import tempfile
 
   def run_gate(workdir):
+    _seed_synthetic_gt(workdir)
     script = os.path.join(workdir, "conn_gate.py")
     with open(script, "w") as f:
       f.write(serve.CONN_GATE_SCRIPT)
@@ -2236,8 +2263,10 @@ def test_conn_gate_ground_truth():
     # of 17,400 mm here), so the number drops; the test's point stands
     # (a self-consistent model fails against the true rows).
 
-    # Invalid ground truth falls back to routing.json — and the same
-    # model passes against its own declaration.
+    # Invalid ground truth falls back to routing.json for diagnostics
+    # only — fail-closed (2026-12-13, tier-2 task #3): a model measured
+    # against its own declaration can never PASS, because the coverage
+    # denominators would come from the agent, not the target layout.
     outdir = os.path.join(tmp, "fallback", "output")
     os.makedirs(outdir)
     _build_test_ifc(os.path.join(outdir, "model.ifc"), segments)
@@ -2247,8 +2276,8 @@ def test_conn_gate_ground_truth():
     out = run_gate(os.path.join(tmp, "fallback"))
     check("invalid ground truth falls back to routing.json",
           "output/routing.json (fallback: no ground truth)" in out, out)
-    check("same model passes against routing.json",
-          "CONN_GATE: PASS" in out, out)
+    check("same model fails closed against routing.json",
+          "CONN_GATE: FAIL" in out and "target layout unknown" in out, out)
 
 
 def test_sep_gate_ground_truth():
@@ -2773,6 +2802,7 @@ def test_conn_gate_entry_aabb():
   import tempfile
 
   def run_gate(workdir):
+    _seed_synthetic_gt(workdir)
     script = os.path.join(workdir, "conn_gate.py")
     with open(script, "w") as f:
       f.write(serve.CONN_GATE_SCRIPT)
@@ -3578,6 +3608,7 @@ def test_conn_gate_total_length():
   import tempfile
 
   def run_gate(workdir):
+    _seed_synthetic_gt(workdir)
     script = os.path.join(workdir, "conn_gate.py")
     with open(script, "w") as f:
       f.write(serve.CONN_GATE_SCRIPT)
@@ -3639,6 +3670,7 @@ def test_conn_gate_objecttype_rules_run21():
   import tempfile
 
   def run_gate(workdir):
+    _seed_synthetic_gt(workdir)
     script = os.path.join(workdir, "conn_gate.py")
     with open(script, "w") as f:
       f.write(serve.CONN_GATE_SCRIPT)
@@ -3739,6 +3771,7 @@ def test_conn_gate_run21_fixture():
   import tempfile
 
   def run_gate(workdir):
+    _seed_synthetic_gt(workdir)
     script = os.path.join(workdir, "conn_gate.py")
     with open(script, "w") as f:
       f.write(serve.CONN_GATE_SCRIPT)
@@ -3797,6 +3830,7 @@ def test_conn_gate_run17_fixture():
   import tempfile
 
   def run_gate(workdir):
+    _seed_synthetic_gt(workdir)
     script = os.path.join(workdir, "conn_gate.py")
     with open(script, "w") as f:
       f.write(serve.CONN_GATE_SCRIPT)
@@ -3837,6 +3871,7 @@ def test_conn_gate_objecttype_normalized():
   import tempfile
 
   def run_gate(workdir):
+    _seed_synthetic_gt(workdir)
     script = os.path.join(workdir, "conn_gate.py")
     with open(script, "w") as f:
       f.write(serve.CONN_GATE_SCRIPT)
@@ -4595,8 +4630,8 @@ def test_run24_offline_variants():
             # row under the official definition.
             check(f"{fname} CONN fails on coverage (void A table)",
                   "CONN_GATE: FAIL" in out, out)
-            covs = [float(m) for m in
-                    re.findall(r"coverage ([\d.]+)%", out)]
+            covs = [float(m) for m in re.findall(
+                    r"CONN row \w: \w+ coverage ([\d.]+)%", out)]
             tray = [c for i, c in enumerate(covs) if i % 3 == 0]
             check(f"{fname} tray coverage is 72.5-77.0% (not 84-86%)",
                   tray and min(tray) >= 72.0 and max(tray) <= 78.0, out)
@@ -5654,10 +5689,15 @@ def _run23_conn_gate_fixture(segments, predefined=None):
         if product.Name in predefined:
           product.PredefinedType = predefined[product.Name]
       model.write(os.path.join(outdir, "model.ifc"))
+    # Target layout in ground_truth format (2026-12-13: the gate fails
+    # closed without it; the old routing-format dump here was never a
+    # usable ground truth and coverage was silently skipped).
     json.dump({
-        'entry': [200, 3360, 0],
-        'rows': [{'name': 'A', 'start': [1100, 3360, 0], 'end': [2000, 3360, 0]}],
-        'crahs': [],
+        'valid': True,
+        'rows': [{'name': 'A', 'x_start': 1100, 'x_end': 2000,
+                  'y_centre': 3360, 'y_band': [2760, 3960]}],
+        'crahs': [{'x': 2000, 'y': 5000}],
+        'entry_drawn': {'xy': [200, 3360]},
     }, open(os.path.join(tmp, "good", "ground_truth.json"), "w"))
     script = os.path.join(tmp, "conn_gate.py")
     with open(script, "w") as f:
