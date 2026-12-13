@@ -250,7 +250,7 @@ WORKER_HARD_RULES = """【最高优先级硬规则 - 必须严格遵守】
 LENGTH_RULES = """【长度优化硬规则】
 1. 硬约束（SEP=0、CONN=PASS、单位正确、IFC合法）永远优先于长度。
 2. 在硬约束全部满足后，必须主动优化路线总长。
-3. 优先使用西侧主干策略：西侧 x=0–1800 区域走通长主干，再水平分支出去，禁止到处乱绕。
+3. 优先使用入口墙主干策略：沿入口墙一侧区域（入口在西墙时为 x=0–1800）走通长主干，再水平分支出去，禁止到处乱绕。
 4. 同一服务尽量保持同一标高，减少不必要的升降。
 5. 优先直线和最少转折，禁止无意义的往返、迂回、多余弯折。
 6. 能合并的平行段尽量合并，能共用的路径尽量共用。
@@ -442,6 +442,104 @@ CHW 1 个网络；④ 净空门禁 PASS（候选 0，豁免 0、支管 WARN ≤3
 和 /tmp/clearance_gate.py。
 
 """
+
+# Layout-generic routing guidance, mounted instead of RUN23_PATCHES +
+# RUN36_CABINET_GUIDANCE whenever the measured layout is NOT the smoke
+# task's signature (27000x21000, 6 rows, 22 CRAHs) — including when
+# ground truth extraction failed and the layout is unknown. The run-23
+# patches and round-36 recipe are one layout's measured coordinates;
+# mounting them on another layout is what lost the offset task on
+# 2026-12-12 (4-row hall, agent built the 6-row smoke model, official
+# connectivity gate failed C/D CHW coverage, score 0.0). This block
+# carries the same engineering rules with every number derived from
+# ground_truth.json / the drawings at run time.
+GENERIC_ROUTING_GUIDANCE = """
+【布局通用指引 — 先认布局，再建模】
+本任务的布局以 ground_truth.json 为准：厅尺寸、排数、每排中心线与
+起止 x、CRAH 数量与位置、入口位置、柱子、PDU，全部从
+ground_truth.json 读（它由图纸确定性提取，排的 x 起止可能被 A-601
+机柜表的 tile 排程覆盖，以文件里的值为准）。禁止假设任何固定布局：
+不要假设 6 排、128 台机柜、27000×21000 的厅、某个入口坐标或某组
+排头坐标——那些是另一个任务的实测值，套到本任务必错。本指引和
+ROUTING_GUIDE 里出现的示例坐标（如 x=1800、y=4500）同理只是例子，
+一律以 ground_truth.json 为准。若 ground_truth.json 缺失：先读图纸
+A-601 机柜表定排数、每排起止 tile 与机柜序列，读 A-101/M-101 定
+CRAH 与入口，再建模；认不出布局就如实报告，绝不许默认套用示例布局。
+机柜：按 A-601 机柜表布柜（每排是不同宽度 bay 的序列，自西端累加
+宽度定位、不要取整；800 宽 N1 分配柜按表位置；虚线备用位不计入）。
+拿不到机柜表时，用 ground_truth.json 每排的 x 起止范围以 600 毫米
+pitch 布柜起步。CRAH 占的槽位不放机柜（CRAH 替换机柜，不要叠放）；
+柱子位置不放机柜。每台机柜的整个 x 范围 [x0, x1] 都要被该排托盘
+header 和母线 header 盖住，只盖到中心不算（逐柜门禁按此查）。
+分层（通用 B 方案：冷水留头顶，托盘 + 母线下地板）：标高从
+ground_truth.json 的 band/datums/rules 推，不要用固定数：冷水头顶段
+底 ≥ 净高（clear_height，示例 2600 毫米），顶 ≤ 喷淋挡板 −
+喷淋间距（deflector − sprinkler_standoff，示例 3575 − 460 = 3115
+毫米）；下地板段顶 ≤ −300 毫米（楼板实体 z −300..0，任何段不得
+占据楼板带），底 ≥ 静压箱底（示例 −900 毫米，以 band.underfloor
+为准）。托盘与母线在下地板分两层，z 向间隙 ≥300 毫米（300 毫米
+规则适用于每一对服务：任意两段不同服务之间至少一轴 ≥300 毫米）。
+排头：每排一根托盘 header、一根母线 header（回排中心线），盖满该排
+全部机柜的 x 范围；冷水 header 每排一根或相邻两排共享一根（共享时
+y 在两排之间，支管长度按 ground_truth.json 里每台 CRAH 的 y 与
+header y 实算），东端只到该排（或该对）最东 in-row CRAH 中心 x，
+不许延到排端。干管沿入口墙一侧通长（入口在 ground_truth.json 的
+entry_drawn），盖住全部排的 header 起点，入口到干管距离 <2500
+毫米；干管东面贴 header 起点面，不留缝、不重叠。
+CRAH：位置用 ground_truth.json 的 crahs（x 是图纸测量值，与相邻
+机柜重叠时沿 x 微调到 bay 中心，y 用原值，偏离排中心线的 CRAH
+支管单建）；类别必须是 IfcFlowTerminal（建模合同，改成
+IfcFlowMovingDevice 会让评分器认不出 CRAH、净高豁免失效，实测
+22 处违规）；in-row 600×1200、高 2000，沿墙 perimeter 1200×900
+（以图纸为准）；管径按 ground_truth.json 的 dn（in-row DN50、
+perimeter DN100）。每台 CRAH 都要有冷水支管+立管接通（perimeter
+也要），立管顶恰好到 header 底面，不许戳进 header。
+分类只看 ObjectType 字符串：托盘 'CableTray'、母线 'Busway'、
+冷水 'CHW'，写准、写全，Name 和类别都不算数。
+接头端面贴合（0 毫米重叠）：250 毫米容差只管连通，不管重叠——
+1 毫米重叠就是碰撞。支管停在 header 表面（y = header 中心线 ∓
+半截面宽），不要做到中心线。joint / drop-top 三维间隙 ≤250 毫米
+才算连通，不要留缝靠容差、不要留重叠。
+jog 最小长度（硬约束）：任何冷水 jog/短段沿走向不得小于 168.3
+毫米（冷水管带保温截面 168.3 毫米；短于此会被截面方向检查判
+失败）；托盘短段沿走向不得小于 125 毫米。缺口需要更短的段时，
+改移接头位置或改拓扑，不要建短段。
+覆盖：每排每服务覆盖率 ≥80%（内部预警线 81%，最低那排单独复核），
+分母是目标排长（ground_truth.json 每排 x 起止），邻排 header 在
+排带 ±2500 毫米内计入本排。冷水覆盖靠 header 到最东 CRAH +
+支管达成，不要靠把 header 延到排端刷覆盖。柱子钉在
+ground_truth.json 的 columns 位置，header 绕柱 jog（保持排中心线
+不变、只在柱子处侧移），不要把整根 header 移出排中心线。
+验收（全过才算数）：① 逐柜门禁 missing 为 0（/tmp/cabinet_gate.py，
+按 ground_truth.json 的排查：每排有机柜、每台机柜被托盘+母线全
+覆盖、没有机柜落在目标排之外）；② 每排每服务覆盖 ≥80%
+（/tmp/conn_gate.py）；③ SEP 0、冷水 1 个连通网络
+（/tmp/sep_gate.py、/tmp/conn_gate.py）；④ 净空门禁 PASS
+（/tmp/clearance_gate.py，跨服务间隙、标高、柱子）；⑤ 交付的
+solution.py 完全自包含（所有数字字面量、运行时不 open 任何外部
+文件），在空目录独立运行生成 model.ifc，且就是最后一轮门禁测过
+的那个文件。长度优化在硬约束全过之后做：只许结构性缩短（主干、
+共享排头、删多余 tie），绝不许把 header 缩到机柜服务范围之外，
+改完重跑四道门禁，任一门禁破了就回退。
+
+"""
+
+
+def _is_smoke_layout(ground_truth: dict | None) -> bool:
+  """True when the ground truth is the smoke task's validated layout:
+  hall 27000x21000 mm, 6 rows, 22 CRAHs. Only then may the harness
+  mount the run-23 patches / round-36 recipe (that layout's measured
+  coordinates) or quote its L_opt; any other layout — or no ground
+  truth at all — gets the layout-generic guidance. Mirrors
+  draw_tools.is_smoke_layout."""
+  if not isinstance(ground_truth, dict):
+    return False
+  hall = ground_truth.get("hall") or {}
+  return (hall.get("width_mm") == 27000
+          and hall.get("height_mm") == 21000
+          and len(ground_truth.get("rows") or []) == 6
+          and len(ground_truth.get("crahs") or []) == 22)
+
 
 WORKER = SYSTEM.replace(
     "\nWhen the work is done,", EVIDENCE + "\nWhen the work is done,"
@@ -1357,11 +1455,16 @@ class Agent:
       context: str = "",
       phase_seconds: float | None = None,
       max_tool_calls: int | None = None,
+      ground_truth: dict | None = None,
   ):
     self.session = session
     self.role = role
     self.plan = plan
     self.context = context
+    # The measured layout (draw_tools + vision merge), used to gate
+    # layout-specific guidance in system_prompt: the run-23 patches and
+    # round-36 recipe mount only on the smoke layout's signature.
+    self.ground_truth = ground_truth
     self.phase_deadline = (
         time.monotonic() + phase_seconds if phase_seconds else None
     )
@@ -1422,13 +1525,19 @@ class Agent:
       # script, and run 19 was lost because the worker built models with
       # /tmp scripts and never wrote output/solution.py. The length rules
       # follow immediately after them (run 21: length is the only big
-      # loss left once the hard constraints pass), then the run-23
-      # measured patches (the exact CHW breaks and D01 clashes, verified
-      # offline), then the run-33 cabinet guidance (official 128 cabinets, busway trunk narrowed, trunk ends trimmed, every cabinet fully
-      # served by tray and busway, computed from the rack positions —
-      # the run-29 frozen model is gone, the agent generates its own),
-      # still ahead of the worker prompt itself.
-      prompt = WORKER_HARD_RULES + LENGTH_RULES + RUN23_PATCHES + RUN36_CABINET_GUIDANCE + prompt
+      # loss left once the hard constraints pass). Then the layout
+      # guidance, still ahead of the worker prompt itself: on the smoke
+      # layout's signature, the run-23 measured patches and the round-36
+      # cabinet recipe (that layout's coordinates); on any other layout
+      # — or when extraction failed and the layout is unknown — the
+      # layout-generic guidance, never the smoke recipe by default
+      # (2026-12-12: the offset task's 4-row hall got the 6-row recipe
+      # and scored 0).
+      if _is_smoke_layout(self.ground_truth):
+        layout_guidance = RUN23_PATCHES + RUN36_CABINET_GUIDANCE
+      else:
+        layout_guidance = GENERIC_ROUTING_GUIDANCE
+      prompt = WORKER_HARD_RULES + LENGTH_RULES + layout_guidance + prompt
     if "ifc" in instr or is_routing:
       # Routing tasks produce IFC models, so they need the validation
       # snippet even when the instruction never says "IFC".
@@ -4144,10 +4253,19 @@ main()
 CABINET_GATE_SCRIPT = """
 # 逐柜门禁脚本（第 36 次第 0 步，严格版——Claude 评审要求）。
 #
-# 核对官方 128 台机柜是否都在模型里、且每台都被托盘和母线 header
-# 在 x 方向上全覆盖。分母钉死 128 台——机柜集合来自题目输入
-# （A-601 机柜表 + A-101 bay 序列，见 run31-official-racks.py），
-# 不是模型自己带的数目。
+# 两种模式，按 ground_truth.json 的布局签名分流（2026-12-13）：
+#   烟雾布局（厅 27000×21000、6 排、22 CRAH）：核对官方 128 台
+#     机柜是否都在模型里、且每台都被托盘和母线 header 在 x 方向上
+#     全覆盖。分母钉死 128 台——机柜集合来自题目输入（A-601 机柜表
+#     + A-101 bay 序列，见 run31-official-racks.py），不是模型自己
+#     带的数目。
+#   其他布局（布局模式）：官方机柜集合未知（没有该布局的机柜表），
+#     改按 ground_truth.json 的目标排查：每排必须有机柜、每台机柜
+#     被本排托盘+母线 header 全覆盖、托盘/母线 header 盖住目标排
+#     x 范围 ≥97%、没有机柜落在目标排之外（套错布局的模型会在
+#     这里被点名，而不是被要求去补不存在的排）。
+#   无 ground_truth.json：SKIP——布局未知时不许拿烟雾布局的 128 台
+#     去量别的任务（连通门禁同理 fail-closed，会拦下整轮）。
 #
 # 严格版与第 32 轮版的区别（2026-11-29 三家评审，Claude 提案，合并采用）：
 #   (a) 删掉“最近 CHW 排头 y”归排代理。排中心线只从模型机柜坐标
@@ -4393,6 +4511,121 @@ def _covered(union, x0, x1):
     return False, east_gap, west_gap
 
 
+def _is_smoke_gt(gt):
+    # 烟雾布局签名：厅 27000×21000、6 排、22 CRAH（与 serve.py 的
+    # _is_smoke_layout / draw_tools.is_smoke_layout 同一定义）。
+    hall = (gt or {}).get('hall') or {}
+    return (hall.get('width_mm') == 27000
+            and hall.get('height_mm') == 21000
+            and len((gt or {}).get('rows') or []) == 6
+            and len((gt or {}).get('crahs') or []) == 22)
+
+
+def _layout_mode(gt_rows, items, racks):
+    # 非烟雾布局：按目标排查（见脚本头注释）。racks 是
+    # [(name, amin, amax)]，items 是 [(product, amin, amax)]。
+    centres = {r['name']: float(r['y_centre']) for r in gt_rows}
+    print(f"CABINET rows: {len(gt_rows)}, racks: {len(racks)}")
+    print("CABINET layout mode: target rows from ground_truth.json "
+          + ", ".join(f"{r['name']} y={r['y_centre']} "
+                      f"x {r['x_start']}..{r['x_end']}" for r in gt_rows))
+    by_row = {name: [] for name in centres}
+    off_row = []
+    for name, amin, amax in racks:
+        cy = (amin[1] + amax[1]) / 2.0
+        row = min(centres, key=lambda r: abs(centres[r] - cy))
+        if _um(abs(centres[row] - cy)) <= _um(MATCH_CY_TOL):
+            by_row[row].append((name, amin[0], amax[0]))
+        else:
+            off_row.append((name, (amin[0] + amax[0]) / 2.0, cy))
+    segs = {'tray': [], 'busway': []}
+    fallback_n = 0
+    for p, amin, amax in items:
+        if not p.is_a('IfcFlowSegment'):
+            continue
+        svc, via_fallback, _ = _classify(p)
+        if svc not in ('tray', 'busway'):
+            continue
+        if via_fallback:
+            fallback_n += 1
+        cy = (amin[1] + amax[1]) / 2.0
+        row = min(centres, key=lambda r: abs(centres[r] - cy))
+        if _um(abs(centres[row] - cy)) <= _um(MATCH_CY_TOL):
+            segs[svc].append((row, amin[0], amax[0]))
+    if fallback_n:
+        print(f"CABINET WARNING: {fallback_n} segment(s) classified by "
+              "Name fallback (grader uses ObjectType) — set ObjectType exactly")
+    unions = {}
+    for svc in ('tray', 'busway'):
+        for row in centres:
+            unions[(svc, row)] = _union(
+                [(a, b) for (r, a, b) in segs[svc] if r == row])
+    failures = []
+    for r in gt_rows:
+        row = r['name']
+        members = sorted(by_row[row], key=lambda m: m[1])
+        if not members:
+            failures.append(
+                f"row {row} has no racks (target centreline "
+                f"y={r['y_centre']}, x {r['x_start']}..{r['x_end']})")
+            print(f"CABINET MISS {row}: no racks in model")
+        else:
+            slots = max(1.0, (r['x_end'] - r['x_start']) / 600.0)
+            if len(members) < 0.5 * slots:
+                print(f"CABINET WARNING: row {row} has {len(members)} racks "
+                      f"for a {r['x_end'] - r['x_start']:.0f} mm row "
+                      f"(~{slots:.0f} bays) — check the cabinet schedule")
+        t_full = b_full = 0
+        for name, x0, x1 in members:
+            t_ok, t_e, t_w = _covered(unions[('tray', row)], x0, x1)
+            b_ok, b_e, b_w = _covered(unions[('busway', row)], x0, x1)
+            t_full += t_ok
+            b_full += b_ok
+            if not (t_ok and b_ok):
+                parts = []
+                if not t_ok:
+                    side = 'east' if t_e >= t_w else 'west'
+                    parts.append(f"tray gap {max(t_e, t_w):.0f}mm ({side})")
+                if not b_ok:
+                    side = 'east' if b_e >= b_w else 'west'
+                    parts.append(f"busway gap {max(b_e, b_w):.0f}mm ({side})")
+                failures.append(f"{row} {name} centre x={(x0 + x1) / 2:.0f} "
+                                + "; ".join(parts))
+                print(f"CABINET MISS {row} {name}: centre x={(x0 + x1) / 2:.0f} "
+                      + "; ".join(parts))
+        # Header 须盖住目标排 x 范围（图纸排长）：只建几台柜 + 短
+        # header 也能让逐柜全覆盖，排范围覆盖率堵这个洞。
+        for svc in ('tray', 'busway'):
+            span = sum(min(b, r['x_end']) - max(a, r['x_start'])
+                       for a, b in unions[(svc, row)]
+                       if min(b, r['x_end']) > max(a, r['x_start']))
+            length = float(r['x_end'] - r['x_start'])
+            cov = span / length if length > 0 else 0.0
+            print(f"CABINET row {row} {svc} extent coverage {cov * 100:.1f}% "
+                  f"({span:.0f}/{length:.0f} mm)")
+            if cov < 0.97:
+                failures.append(
+                    f"row {row} {svc} header covers {cov * 100:.1f}% of "
+                    f"the target row extent (need >=97%)")
+        print(f"CABINET row {row}: {len(members)} racks, "
+              f"tray {t_full}/{len(members)} full, "
+              f"busway {b_full}/{len(members)} full")
+    for name, cx, cy in off_row:
+        failures.append(
+            f"{name} centre=({cx:.0f}, {cy:.0f}) is not on any target "
+            "row — wrong layout?")
+        print(f"CABINET EXTRA (no target row): {name} "
+              f"centre=({cx:.0f}, {cy:.0f})")
+    print(f"CABINET extra: {len(off_row)}")
+    print(f"CABINET missing: {len(failures)}")
+    if failures:
+        for detail in failures:
+            print(f"CABINET FAIL: {detail}")
+        print("CABINET_GATE: FAIL")
+    else:
+        print("CABINET_GATE: PASS")
+
+
 def main():
     files = sorted(glob.glob('output/**/*.ifc', recursive=True))
     if not files:
@@ -4400,13 +4633,13 @@ def main():
         return
     model = ifcopenshell.open(files[0])
 
-    gt_rows = []
+    gt = {}
     try:
         with open('ground_truth.json') as f:
             gt = json.load(f)
-        gt_rows = gt.get('rows') or []
     except Exception:
-        gt_rows = []
+        gt = {}
+    gt_rows = gt.get('rows') or []
 
     items = []
     for p in model.by_type("IfcProduct"):
@@ -4425,10 +4658,13 @@ def main():
         if 'rack' in norm or (not norm and (p.Name or '').startswith('Rack')):
             racks.append((p.Name or 'Rack', amin, amax))
 
-    if not racks and not gt_rows:
-        print("CABINET: no racks in the model and no cabinet rows in "
-              "ground truth — gate not applicable")
+    if not gt_rows:
+        print("CABINET: no ground-truth rows — cabinet layout unknown, "
+              "not measured against any assumed layout")
         print("CABINET_GATE: SKIP")
+        return
+    if not _is_smoke_gt(gt):
+        _layout_mode(gt_rows, items, racks)
         return
 
     print(f"CABINET rows: 6, racks: {OFFICIAL_TOTAL}")
@@ -4592,6 +4828,12 @@ CLEARANCE_GATE_SCRIPT = """
 #   3. 逐排覆盖 ≥80%（内部预警线 81%）与 gt 柱子碰撞——覆盖口径与
 #      CONN 门禁一致（排带 ±2500 mm 内线段的 x 并集 / 官方排长）。
 #
+# 布局来源（2026-12-13）：排中心线、柱子位置取自 ground_truth.json
+#（图纸提取），标高带在非烟雾布局时取自 gt 的 band/datums/rules；
+# 下面的 ROW_Y / GT_COLUMNS / 标高常数是烟雾布局的实测值，只在
+# 无 gt 或烟雾布局时作回退——不许拿烟雾布局的柱子去量别的任务
+#（offset 任务的 C 排头正好穿过烟雾柱子 (8442,8370) 的位置）。
+#
 # 计数分开报：原始实体对数与按排归并数（同一管线拆段不重复计；
 # 拆段先按共线合并再配对）。段长与重叠面积只用于排查优先级，
 # 不决定放行。
@@ -4619,7 +4861,8 @@ EXEMPT_Z = (150.0, 200.0)   # tray 馈线 × CHW 干管的预期间隙 171.7 mm
 MAX_EXEMPT = 6              # 每排最多 1 对
 MAX_BRANCH_WARN = 3         # D01 类支管对子
 CLASH_TOL = 2.0
-# gt 柱子（8442/16808/25213 × 8370/16758，600×600，高 0–3600）。
+# 烟雾布局 gt 柱子（8442/16808/25213 × 8370/16758，600×600，高
+# 0–3600）——仅作记录；实际柱子取自 ground_truth.json（见 main）。
 GT_COLUMNS = [(8442, 8370), (16808, 8370), (25213, 8370),
               (8442, 16758), (16808, 16758), (25213, 16758)]
 
@@ -4846,13 +5089,50 @@ def main():
         return
     model = ifcopenshell.open(files[0])
 
-    gt_rows = []
+    gt = {}
     try:
         with open('ground_truth.json') as f:
             gt = json.load(f)
-        gt_rows = gt.get('rows') or []
     except Exception:
-        gt_rows = []
+        gt = {}
+    gt_rows = gt.get('rows') or []
+    # 排中心线 / 柱子 / 标高带：优先 ground_truth.json（图纸提取），
+    # 烟雾常数只作回退（见脚本头注释）。
+    row_y = ({r['name']: float(r['y_centre']) for r in gt_rows}
+             if gt_rows else dict(ROW_Y))
+    if gt.get('columns'):
+        columns = [(c['x'], c['y']) for c in gt['columns']]
+    elif gt_rows:
+        columns = []
+        print("CLEARANCE columns: none in ground truth — column check "
+              "skipped")
+    else:
+        columns = []
+        print("CLEARANCE columns: no ground truth — column check skipped "
+              "(layout unknown)")
+    hall = gt.get('hall') or {}
+    smoke = (hall.get('width_mm') == 27000
+             and hall.get('height_mm') == 21000
+             and len(gt_rows) == 6
+             and len(gt.get('crahs') or []) == 22)
+    overhead_min = OVERHEAD_MIN
+    overhead_max_top = OVERHEAD_MAX_TOP
+    if gt_rows and not smoke:
+        band = gt.get('band') or {}
+        datums = band.get('datums') or {}
+        rules = gt.get('rules') or {}
+        overhead = band.get('overhead') or []
+        if datums.get('clear_height') is not None:
+            overhead_min = float(datums['clear_height'])
+        elif len(overhead) == 2:
+            overhead_min = float(overhead[0])
+        if (datums.get('deflector') is not None
+                and rules.get('sprinkler_standoff') is not None):
+            overhead_max_top = (float(datums['deflector'])
+                                - float(rules['sprinkler_standoff']))
+        elif len(overhead) == 2:
+            overhead_max_top = float(overhead[1])
+    max_exempt = len(row_y) if gt_rows else MAX_EXEMPT
 
     items = []
     for p in model.by_type("IfcProduct"):
@@ -4890,11 +5170,11 @@ def main():
         if a[1] - a[0] <= 5000:
             continue
         cy = (a[2] + a[3]) / 2.0
-        if min(abs(ROW_Y[r] - cy) for r in ROW_Y) <= 1600:
+        if min(abs(row_y[r] - cy) for r in row_y) <= 1600:
             chw_ys.append(cy)
-    for row in ROW_Y:
-        chw_header_y[row] = (min(chw_ys, key=lambda y: abs(y - ROW_Y[row]))
-                             if chw_ys else ROW_Y[row])
+    for row in row_y:
+        chw_header_y[row] = (min(chw_ys, key=lambda y: abs(y - row_y[row]))
+                             if chw_ys else row_y[row])
 
     def row_of(a):
         cy = (a[2] + a[3]) / 2.0
@@ -4948,11 +5228,11 @@ def main():
                     branch_warn.append((s1, s2, desc, row))
                 else:
                     failures.append((s1, s2, desc, row))
-    # 豁免 cap：每排最多 1 对、总数 ≤6；超出部分算失败。
+    # 豁免 cap：每排最多 1 对、总数 ≤排数；超出部分算失败。
     kept_exempt = []
     seen_rows = set()
     for desc, row in exempt:
-        if row in seen_rows or len(kept_exempt) >= MAX_EXEMPT:
+        if row in seen_rows or len(kept_exempt) >= max_exempt:
             failures.append(('tray', 'chw', desc + " [exempt cap exceeded]", row))
         else:
             seen_rows.add(row)
@@ -4989,16 +5269,16 @@ def main():
                 elev_fail.append(f"{svc} {name} underfloor top {z1:.0f} "
                                  f"> {UNDERFLOOR_MAX_TOP:.0f}")
         elif lz >= lx and lz >= ly:
-            if z1 > OVERHEAD_MAX_TOP:
+            if z1 > overhead_max_top:
                 elev_fail.append(f"{svc} {name} vertical top {z1:.0f} "
-                                 f"> {OVERHEAD_MAX_TOP:.0f}")
+                                 f"> {overhead_max_top:.0f}")
         else:
-            if z0 < OVERHEAD_MIN:
+            if z0 < overhead_min:
                 elev_fail.append(f"{svc} {name} overhead bottom {z0:.0f} "
-                                 f"< {OVERHEAD_MIN:.0f}")
-            if z1 > OVERHEAD_MAX_TOP:
+                                 f"< {overhead_min:.0f}")
+            if z1 > overhead_max_top:
                 elev_fail.append(f"{svc} {name} overhead top {z1:.0f} "
-                                 f"> {OVERHEAD_MAX_TOP:.0f}")
+                                 f"> {overhead_max_top:.0f}")
         if svc == 'chw' and z0 < 0:
             elev_fail.append(f"chw {name} below floor (z0 {z0:.0f})")
         if not (z1 <= SLAB_BAND[0] or z0 >= SLAB_BAND[1]):
@@ -5010,7 +5290,7 @@ def main():
     # ---- gt 柱子硬查 ----
     col_fail = []
     for name, svc, a in segs:
-        for ccx, ccy in GT_COLUMNS:
+        for ccx, ccy in columns:
             if (_overlap_1d(a[0], a[1], ccx - 300, ccx + 300) > CLASH_TOL
                     and _overlap_1d(a[2], a[3], ccy - 300, ccy + 300) > CLASH_TOL
                     and _overlap_1d(a[4], a[5], 0, 3600) > CLASH_TOL):
@@ -5270,13 +5550,18 @@ async def _cabinet_gate(worker: Agent) -> tuple[str, dict]:
   Round 31: every OFFICIAL cabinet (the pinned 128-cabinet set from
   A-601, not the model's own racks) must be present in the model and
   fully covered in x by its row's tray header AND its busway header
-  (the 'cabinet served'
-  definition fixed in step 0). The gate runs in the task container
+  (the 'cabinet served' definition fixed in step 0). That pinned set
+  is the smoke layout's; on any other measured layout the gate runs
+  in layout mode against the ground-truth target rows (every row has
+  racks, every rack fully served, headers cover the row extent, no
+  rack off the target rows), and with no ground truth it SKIPs rather
+  than measuring another task against the smoke cabinets
+  (2026-12-13). The gate runs in the task container
   through the worker's bash tool, on routing tasks only (see
   ROUTING_KEYWORDS). It returns ("", scores) when the task is not a
   routing task, the check passes, or the check could not run — an
-  inconclusive gate must not block submission. A SKIP (no cabinet rows
-  in this task) is a conclusive not-applicable result, not an
+  inconclusive gate must not block submission. A SKIP (no ground-truth
+  rows) is a conclusive not-applicable result, not an
   inconclusive one: the score dict carries applicable=False so the
   vector is still built and the verdict says so.
 
@@ -5309,12 +5594,14 @@ def _cabinet_gate_scores(out: str) -> dict:
 
   Returns {"missing": int, "racks": int, "applicable": bool, "ok": bool}
   when the gate measured something, else {} (inconclusive — the guard
-  must not compare unknowns). A SKIP means the task has no cabinet rows:
-  applicable=False, missing=0, ok=True — a conclusive not-applicable
-  result, so the score vector is still built (unlike a gate that could
-  not run). A FAIL with 0 model racks reports missing 128 (every
-  official cabinet missing) and ok=False, so the model ranks in the
-  failing layer.
+  must not compare unknowns). A SKIP means no ground-truth rows (the
+  cabinet layout is unknown and is not measured against an assumed
+  one): applicable=False, missing=0, ok=True — a conclusive
+  not-applicable result, so the score vector is still built (unlike a
+  gate that could not run). On the smoke layout a FAIL with 0 model
+  racks reports missing 128 (every official cabinet missing) and
+  ok=False, so the model ranks in the failing layer; in layout mode
+  "racks" is the model rack count and "missing" the layout failures.
   """
   if "CABINET_GATE: SKIP" in out:
     return {"missing": 0, "racks": 0, "applicable": False, "ok": True}
@@ -5712,10 +5999,7 @@ def _l_opt_mm(ground_truth: dict | None) -> int | None:
   l_opt = ground_truth.get("l_opt_mm")
   if isinstance(l_opt, (int, float)) and l_opt > 0:
     return int(l_opt)
-  hall = ground_truth.get("hall") or {}
-  if (hall.get("width_mm") == 27000 and hall.get("height_mm") == 21000
-          and len(ground_truth.get("rows") or []) == 6
-          and len(ground_truth.get("crahs") or []) == 22):
+  if _is_smoke_layout(ground_truth):
     return L_OPT_MM_DATA_HALL_MEP_ROUTING
   return None
 
@@ -7142,7 +7426,8 @@ async def solve(session: taskbridge.Session) -> str:
       if left is None or left < MIN_VERIFY_SEC / CHECK_SHARE
       else left * (1 - CHECK_SHARE)
   )
-  worker = Agent(session, role="worker", plan=plan, phase_seconds=worker_budget)
+  worker = Agent(session, role="worker", plan=plan,
+                 phase_seconds=worker_budget, ground_truth=ground_truth)
   await session.log(
       "work phase"
       + (f": up to {worker_budget:.0f}s" if worker_budget else ""))

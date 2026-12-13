@@ -181,6 +181,7 @@ class FakeAgent:
       context="",
       phase_seconds=None,
       max_tool_calls=None,
+      ground_truth=None,
   ):
     self.session = session
     self.role = role
@@ -188,6 +189,7 @@ class FakeAgent:
     self.context = context
     self.phase_seconds = phase_seconds
     self.max_tool_calls = max_tool_calls
+    self.ground_truth = ground_truth
     self.resumes = []
     FakeAgent.instances.append(self)
 
@@ -342,6 +344,45 @@ def check(name, cond, detail=""):
   if not cond:
     raise AssertionError(f"{name}: {detail or 'failed'}")
   print(f"  ok: {name}")
+
+
+def _smoke_ground_truth():
+  """The smoke layout's signature ground truth (27000x21000, 6 rows,
+  22 CRAHs): the only layout that mounts the run-23 patches and the
+  round-36 recipe."""
+  return {
+      "hall": {"width_mm": 27000, "height_mm": 21000},
+      "rows": [{"name": name, "y_centre": y, "y_band": [y - 600, y + 600],
+                "x_start": 1825, "x_end": 19851}
+               for name, y in (("A", 3000), ("B", 6000), ("C", 8400),
+                               ("D", 11400), ("E", 13800), ("F", 16800))],
+      "crahs": [{"x": 4500, "y": 3000}] * 22,
+      "entry_drawn": {"xy": [27, 9889], "tile": "A17"},
+  }
+
+
+def _offset_ground_truth():
+  """The offset layout's signature (27000x24000, 4 rows, 16 CRAHs,
+  measured 2026-12-13): mounts the layout-generic guidance."""
+  return {
+      "hall": {"width_mm": 27000, "height_mm": 24000},
+      "rows": [
+          {"name": "A", "y_centre": 2986, "y_band": [2396, 3575],
+           "x_start": 1825, "x_end": 21638},
+          {"name": "B", "y_centre": 5933, "y_band": [5401, 6466],
+           "x_start": 1825, "x_end": 21068},
+          {"name": "C", "y_centre": 8387, "y_band": [7797, 8976],
+           "x_start": 1825, "x_end": 20649},
+          {"name": "D", "y_centre": 11315, "y_band": [10764, 11867],
+           "x_start": 1825, "x_end": 22246},
+      ],
+      "crahs": [{"x": 4500, "y": 3000}] * 16,
+      "entry_drawn": {"xy": [39, 12469], "tile": "A21"},
+      "columns": [{"x": 7092, "y": 7036}, {"x": 14280, "y": 7036},
+                  {"x": 21467, "y": 7036}, {"x": 7092, "y": 14225},
+                  {"x": 14280, "y": 14225}, {"x": 21467, "y": 14225},
+                  {"x": 7092, "y": 21414}, {"x": 14280, "y": 21414}],
+  }
 
 
 async def test_long_task_pass_first_try():
@@ -4499,7 +4540,8 @@ def test_run23_patch_prompts():
   print("run-23 measured patches in the routing worker prompt (P0-1/P0-2/P1-1)")
   session = FakeSession(21600)
   session.instruction = "Route the cable tray, busway and chilled water in the data hall."
-  worker = serve.Agent(session, role="worker")
+  worker = serve.Agent(session, role="worker",
+                       ground_truth=_smoke_ground_truth())
   prompt = worker.system_prompt("")
   # P0-1: the exact break table (names + distances).
   check("stub table names the C01 drop and its break",
@@ -4546,7 +4588,8 @@ def test_run24_guidance_void():
         "the routing worker prompt (run 25)")
   session = FakeSession(21600)
   session.instruction = "Route the cable tray, busway and chilled water in the data hall."
-  worker = serve.Agent(session, role="worker")
+  worker = serve.Agent(session, role="worker",
+                       ground_truth=_smoke_ground_truth())
   prompt = worker.system_prompt("")
   # The void east-end table (computed with the wrong 2,500 mm reach
   # model) must not appear anywhere in the prompt: tray A 14332 / F
@@ -4849,7 +4892,8 @@ def test_run36_cabinet_guidance_mounted():
         "0/128 acceptance)")
   session = FakeSession(21600)
   session.instruction = "Route the cable tray, busway and chilled water in the data hall."
-  worker = serve.Agent(session, role="worker")
+  worker = serve.Agent(session, role="worker",
+                       ground_truth=_smoke_ground_truth())
   prompt = worker.system_prompt("")
   # Round-36 section marker: D1+D2f on the B baseline.
   check("round-36 guidance section marker in the prompt",
@@ -5564,6 +5608,237 @@ def test_cabinet_gate_scores():
             "exit code 0\nCABINET_GATE: FAIL") == {})
 
 
+def test_generic_guidance_mounted():
+  print("layout-generic guidance mounts on non-smoke layouts and on "
+        "unknown layouts; the smoke recipe mounts only on its signature "
+        "(2026-12-13 offset-task fix)")
+  session = FakeSession(21600)
+  session.instruction = "Route the cable tray, busway and chilled water in the data hall."
+  # Offset layout: generic guidance, no smoke coordinates.
+  worker = serve.Agent(session, role="worker",
+                       ground_truth=_offset_ground_truth())
+  prompt = worker.system_prompt("")
+  check("generic guidance present on the offset layout",
+        "布局通用指引" in prompt, prompt)
+  check("no round-36 recipe on the offset layout",
+        "第 36 轮" not in prompt and "官方机柜 128 台" not in prompt, prompt)
+  check("no run-23 patches on the offset layout",
+        "第 23 轮已验证补丁" not in prompt
+        and "CHW-Drop-CRAH-C01" not in prompt, prompt)
+  check("generic guidance forbids assuming a fixed layout",
+        "禁止假设任何固定布局" in prompt
+        and "ground_truth.json 为准" in prompt, prompt)
+  check("generic guidance keeps the engineering rules",
+        "IfcFlowTerminal" in prompt and "168.3" in prompt
+        and "ObjectType" in prompt and "2600" in prompt
+        and "0 毫米重叠" in prompt, prompt)
+  check("hard rules still lead, length rules follow",
+        prompt.startswith("【最高优先级硬规则")
+        and prompt.index("【长度优化硬规则")
+        < prompt.index("布局通用指引"), prompt)
+  # Unknown layout (extraction failed): generic, never the smoke recipe.
+  worker2 = serve.Agent(session, role="worker")
+  prompt2 = worker2.system_prompt("")
+  check("generic guidance when the layout is unknown",
+        "布局通用指引" in prompt2 and "第 36 轮" not in prompt2, prompt2)
+  # Smoke layout: recipe mounted, generic absent.
+  worker3 = serve.Agent(session, role="worker",
+                        ground_truth=_smoke_ground_truth())
+  prompt3 = worker3.system_prompt("")
+  check("smoke recipe on the smoke layout, no generic guidance",
+        "第 36 轮" in prompt3 and "布局通用指引" not in prompt3, prompt3)
+  # Non-routing: neither.
+  session2 = FakeSession(21600)
+  session2.instruction = "Design a steel frame."
+  worker4 = serve.Agent(session2, role="worker",
+                        ground_truth=_offset_ground_truth())
+  check("no routing guidance without routing",
+        "布局通用指引" not in worker4.system_prompt(""), prompt)
+  check("smoke signature detection",
+        serve._is_smoke_layout(_smoke_ground_truth())
+        and not serve._is_smoke_layout(_offset_ground_truth())
+        and not serve._is_smoke_layout(None)
+        and not serve._is_smoke_layout({}))
+
+
+def test_draw_tools_validation():
+  print("draw_tools layout cross-validation: derived layouts pass, "
+        "unrecognised layouts fail closed (2026-12-13)")
+  try:
+    import numpy  # noqa: F401
+  except ImportError:
+    print("  skipped: numpy not installed")
+    return
+  import draw_tools
+
+  def rows(*specs):
+    return [{"name": name, "y_centre": y, "y_band": [y - 590, y + 590],
+             "x_start": 1825, "x_end": x_end}
+            for name, y, x_end in specs]
+
+  def crahs(*specs):
+    return [{"tag": tag, "x": x, "y": y, "type": kind, "dn": 50}
+            for tag, x, y, kind in specs]
+
+  spr = {"ceiling": [{"x": 1500, "y": 1500}], "in_aisle": []}
+  offset_rows = rows(("A", 2986, 21638), ("B", 5933, 21068),
+                     ("C", 8387, 20649), ("D", 11315, 22246))
+  offset_crahs = crahs(
+      ("CRAH-01", 1219, 468, "perimeter"),
+      ("CRAH-A01", 4529, 2998, "in-row"), ("CRAH-B01", 4522, 5939, "in-row"),
+      ("CRAH-C01", 4519, 8386, "in-row"), ("CRAH-D01", 5130, 11330, "in-row"))
+  errors, _ = draw_tools.validate_layout(
+      27000, 24000, offset_rows, (39, 12469), offset_crahs,
+      [{"x": 7092, "y": 7036}], [{"x": 23806, "y": 2796}] * 4, spr)
+  check("offset 4-row layout validates", errors == [], errors)
+  check("offset layout is not the smoke signature",
+        not draw_tools.is_smoke_layout(27000, 24000, offset_rows,
+                                       offset_crahs * 4))
+  smoke_rows = rows(("A", 2986, 19242), ("B", 5973, 19851),
+                    ("C", 8370, 19470), ("D", 11375, 19851),
+                    ("E", 13772, 19242), ("F", 16758, 20269))
+  smoke_crahs = crahs(
+      ("CRAH-01", 1236, 469, "perimeter"),
+      *[("CRAH-%s01" % r["name"], 4528, r["y_centre"], "in-row")
+        for r in smoke_rows])
+  errors, _ = draw_tools.validate_layout(
+      27000, 21000, smoke_rows, (27, 9889), smoke_crahs,
+      [{"x": 8442, "y": 8370}], [{"x": 21410, "y": 2797}] * 6, spr)
+  check("smoke 6-row layout validates", errors == [], errors)
+  check("smoke signature needs 22 CRAHs",
+        draw_tools.is_smoke_layout(27000, 21000, smoke_rows,
+                                   smoke_crahs * 3 + smoke_crahs[:1])
+        and not draw_tools.is_smoke_layout(27000, 21000, smoke_rows,
+                                           smoke_crahs))
+  errors, _ = draw_tools.validate_layout(
+      27000, 24000, offset_rows[:1], (39, 12469), offset_crahs,
+      [], [], spr)
+  check("one row fails closed", any("cabinet rows" in e for e in errors),
+        errors)
+  overlap = rows(("A", 3000, 21638), ("B", 3600, 21068))
+  errors, _ = draw_tools.validate_layout(
+      27000, 24000, overlap, (39, 12469), offset_crahs, [], [], spr)
+  check("overlapping row bands fail closed",
+        any("overlap" in e or "apart" in e for e in errors), errors)
+  errors, _ = draw_tools.validate_layout(
+      27000, 24000, offset_rows, (13500, 12000), offset_crahs,
+      [], [], spr)
+  check("mid-hall entry fails closed",
+        any("not on a hall wall" in e for e in errors), errors)
+  errors, _ = draw_tools.validate_layout(
+      27000, 24000, offset_rows, (39, 12469), offset_crahs[:3],
+      [], [], spr)
+  check("row without an in-row CRAH fails closed",
+        any("no in-row CRAH" in e for e in errors), errors)
+  errors, _ = draw_tools.validate_layout(
+      3000, 3000, offset_rows, (39, 12469), offset_crahs, [], [], spr)
+  check("implausible hall fails closed",
+        any("not a plausible" in e for e in errors), errors)
+
+
+def _run_gate_script(script_text, segments, gt):
+  """Builds a synthetic model + optional ground truth in a temp dir and
+  runs an embedded gate script there; returns its output."""
+  import json
+  import subprocess
+  import tempfile
+  with tempfile.TemporaryDirectory() as tmp:
+    os.makedirs(os.path.join(tmp, "output"))
+    _build_test_ifc(os.path.join(tmp, "output", "model.ifc"), segments)
+    if gt is not None:
+      with open(os.path.join(tmp, "ground_truth.json"), "w") as f:
+        json.dump(gt, f)
+    script = os.path.join(tmp, "gate.py")
+    with open(script, "w") as f:
+      f.write(script_text)
+    g = subprocess.run([sys.executable, script], cwd=tmp,
+                       capture_output=True, text=True)
+    return g.stdout + g.stderr
+
+
+def test_cabinet_gate_layout_mode():
+  print("cabinet gate layout mode: target rows from ground truth, "
+        "wrong-layout racks named, no ground truth SKIPs (2026-12-13)")
+  try:
+    import ifcopenshell  # noqa: F401
+  except ImportError:
+    print("  skipped: ifcopenshell not installed")
+    return
+  gt = {
+      "hall": {"width_mm": 12000, "height_mm": 9000},
+      "rows": [
+          {"name": "A", "y_centre": 3000, "y_band": [2400, 3600],
+           "x_start": 1800, "x_end": 7800},
+          {"name": "B", "y_centre": 6000, "y_band": [5400, 6600],
+           "x_start": 1800, "x_end": 7800},
+      ],
+      "crahs": [{"x": 4500, "y": 3000}] * 4,
+      "entry_drawn": {"xy": [39, 4500]},
+  }
+
+  def model(extra_row_y=None, tray_w=6000):
+    segs = []
+    for row_y in (3000, 6000):
+      for k in range(10):
+        segs.append(("IfcFurniture", f"Rack-{row_y}-{k}", 600, 1000, 2000,
+                     2100 + 600 * k, row_y, 0, "Rack"))
+      segs.append(("IfcCableCarrierSegment", f"Tray-{row_y}", tray_w, 683,
+                   127, 1800 + tray_w / 2, row_y, -439, "CableTray"))
+      segs.append(("IfcCableCarrierSegment", f"Busway-{row_y}", 6000, 128,
+                   147, 4800, row_y, -892, "Busway"))
+    if extra_row_y is not None:
+      for k in range(10):
+        segs.append(("IfcFurniture", f"Rack-X-{k}", 600, 1000, 2000,
+                     2100 + 600 * k, extra_row_y, 0, "Rack"))
+    return segs
+
+  out = _run_gate_script(serve.CABINET_GATE_SCRIPT, model(), gt)
+  check("layout-mode model passes", "CABINET_GATE: PASS" in out, out)
+  check("layout mode named with target rows",
+        "CABINET layout mode" in out and "CABINET rows: 2, racks: 20" in out,
+        out)
+  check("layout-mode missing is 0", "CABINET missing: 0" in out, out)
+  out = _run_gate_script(serve.CABINET_GATE_SCRIPT,
+                         model(extra_row_y=9000), gt)
+  check("wrong-layout racks fail the gate",
+        "CABINET_GATE: FAIL" in out and "no target row" in out, out)
+  out = _run_gate_script(serve.CABINET_GATE_SCRIPT, model(tray_w=3000), gt)
+  check("short tray header fails the gate",
+        "CABINET_GATE: FAIL" in out and "tray gap" in out, out)
+  out = _run_gate_script(serve.CABINET_GATE_SCRIPT, model(), None)
+  check("no ground truth SKIPs instead of measuring 128 cabinets",
+        "CABINET_GATE: SKIP" in out and "128" not in out, out)
+
+
+def test_clearance_gate_gt_columns():
+  print("clearance gate columns come from ground truth, not the smoke "
+        "layout (2026-12-13)")
+  try:
+    import ifcopenshell  # noqa: F401
+  except ImportError:
+    print("  skipped: ifcopenshell not installed")
+    return
+  # One tray header crossing (5000, 3000) overhead, clear of everything
+  # else: only the column check can fail it.
+  segs = [("IfcCableCarrierSegment", "Tray-A", 6000, 683, 127,
+           4800, 3000, 2700, "CableTray")]
+  gt = _offset_ground_truth()
+  gt["columns"] = [{"x": 5000, "y": 3000}]
+  out = _run_gate_script(serve.CLEARANCE_GATE_SCRIPT, segs, gt)
+  check("gt column hit fails", "CLEARANCE_GATE: FAIL" in out
+        and "hits gt column (5000,3000)" in out, out)
+  gt["columns"] = [{"x": 5000, "y": 9000}]
+  out = _run_gate_script(serve.CLEARANCE_GATE_SCRIPT, segs, gt)
+  check("clear of gt columns passes", "CLEARANCE_GATE: PASS" in out, out)
+  # A segment crossing the SMOKE column (8442, 8370) with no ground
+  # truth must not fail on a phantom column.
+  segs2 = [("IfcCableCarrierSegment", "Tray-C", 6000, 683, 127,
+            8442, 8370, 2700, "CableTray")]
+  out = _run_gate_script(serve.CLEARANCE_GATE_SCRIPT, segs2, None)
+  check("no ground truth, no phantom smoke columns",
+        "CLEARANCE_GATE: PASS" in out and "column check skipped" in out, out)
+
+
 async def test_cabinet_gate_fail_stop_solve():
   print("cabinet gate drives a fix round in solve() (round 31): the "
         "round-1 FAIL names the missing racks to the worker, the "
@@ -5923,6 +6198,10 @@ async def main():
   test_cabinet_gate_scores()
   test_clearance_gate_on_fixtures()
   test_clearance_gate_scores()
+  test_generic_guidance_mounted()
+  test_draw_tools_validation()
+  test_cabinet_gate_layout_mode()
+  test_clearance_gate_gt_columns()
   await test_cabinet_gate_fail_stop_solve()
   await test_stale_measurement_remeasures()
   test_conn_gate_predefined_warning()

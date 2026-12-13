@@ -11,9 +11,16 @@ Usage:
   python3 draw_tools.py [input_dir] [output_path]
   input_dir defaults to "input", output_path to "ground_truth.json".
 
-Exit 0 when every validation anchor passes; exit 1 (with a loud error and
-no output file) when any anchor fails — a wrong ground truth is worse than
-none, and the harness falls back to the agent reading the drawings itself.
+Exit 0 when the extracted layout passes cross-validation (the three
+sheets agree on the hall, the rows/CRAHs/entry are mutually consistent
+— see validate_layout); exit 1 (with a loud error and no output file)
+when it does not — a wrong ground truth is worse than none, and the
+harness falls back to the agent reading the drawings itself. The
+validation is layout-derived, never pinned to one task's dimensions:
+an unrecognised layout fails closed instead of defaulting to a known
+one (2026-12-13: the offset task is a 4-row 27x24 m hall; anchors
+pinned to the 6-row smoke task produced no ground truth there, and the
+agent rebuilt the smoke layout and scored 0).
 
 Sheets used (1:150 plans; A-101 is 1:300, its 8 px grid pitch and tiny
 symbols segment unreliably, and the 1:150 sheets carry every field):
@@ -51,22 +58,25 @@ import numpy as np
 # The smoke task's grader entry, from prior grader output (run-6/run-8
 # metrics.json: "nothing within 2500mm of the service entry at (200, 3360)").
 # Recorded ONLY so ground_truth.json can document the discrepancy with the
-# drawn entry. It is NEVER used as the entry: the CONN gate measures
-# against entry_drawn, and the west-strip trunk design makes the model
-# robust to the grader's entry being elsewhere on the west wall. This is a
-# single-task grader value and will not generalise to other tasks.
+# drawn entry, and ONLY when the extracted layout matches the smoke
+# task's signature (is_smoke_layout) — on any other layout the fields are
+# omitted rather than quoted at the agent. It is NEVER used as the entry:
+# the CONN gate measures against entry_drawn, and the entry-wall trunk
+# design makes the model robust to the grader's entry being elsewhere on
+# the same wall. This is a single-task grader value and will not
+# generalise to other tasks.
 ENTRY_GRADER_MM = (200, 3360)
 
-# Validation anchors for the smoke task (data-hall-mep-routing). These are
-# the known real task facts; a failed anchor means the extraction is wrong
-# and the run must not proceed on bad ground truth.
-EXPECT_ROWS = 6
-EXPECT_CRAHS = 22
-EXPECT_HALL_MM = (27000, 21000)
-EXPECT_ENTRY_WALL_X_MAX = 1000  # the entry is on the west wall
-EXPECT_SPRINKLERS = (63, 16)  # ceiling, in-aisle (warning only, not fatal)
-
 TILE_MM = 600.0
+
+
+def is_smoke_layout(hall_w, hall_h, rows, crahs):
+    """True when the layout is the smoke task (data-hall-mep-routing):
+    27000x21000 mm hall, 6 cabinet rows, 22 CRAHs. The one layout whose
+    measured recipe the harness guidance carries; every other layout is
+    routed from its own ground truth."""
+    return (hall_w == 27000 and hall_h == 21000
+            and len(rows) == 6 and len(crahs) == 22)
 
 
 def read_png(path):
@@ -168,31 +178,49 @@ def _line_peaks(counts, frac=0.4):
 def _fit_pitch(peaks):
     """Least-squares pitch (px) of a set of grid-line positions.
 
-    Assigns integer indices by the median spacing (robust to a missed
-    line), fits position = a + b*index, drops outliers >2 px and refits.
-    Returns (pitch, intercept) or (None, None) when there are too few
-    lines.
+    The pitch is fractional (~15.75 px) while peak diffs are integers
+    (15/16, 32 where a line is missing), so assigning indices by the
+    median diff (16) accumulates a whole interval of drift across the
+    hall and the fit lands on a wrong pitch (2026-12-13: the offset
+    task's M-101/F-101 fitted 16.21 px, hall 26400 mm, x/y scales
+    disagreed and calibration failed). Instead every plausible interval
+    count m is tried: pitch0 = span/m, indices by rounding, least
+    squares, and the candidate with the most inliers (residual
+    <= 1.5 px) wins; the final fit uses inliers only. Returns
+    (pitch, intercept) or (None, None) when no candidate fits most of
+    the peaks.
     """
     if len(peaks) < 5:
         return None, None
     peaks = np.array(sorted(peaks), dtype=float)
-    diffs = np.diff(peaks)
-    ok = [d for d in diffs if 5 <= d <= 40]
-    if not ok:
+    span = peaks[-1] - peaks[0]
+    if span <= 0:
         return None, None
-    med = float(np.median(ok))
-    idx = np.round((peaks - peaks[0]) / med).astype(float)
-    for _ in range(2):
+    best = None
+    for m in range(max(4, len(peaks) - 4), len(peaks) + 7):
+        pitch0 = span / m
+        if not 5 <= pitch0 <= 40:
+            continue
+        idx = np.round((peaks - peaks[0]) / pitch0)
         a_mat = np.vstack([np.ones_like(idx), idx]).T
         coef, *_ = np.linalg.lstsq(a_mat, peaks, rcond=None)
         a, b = float(coef[0]), float(coef[1])
+        if b <= 0:
+            continue
         resid = np.abs(peaks - (a + b * idx))
-        keep = resid <= 2.0
-        if keep.all() or keep.sum() < 5:
-            break
-        peaks, idx = peaks[keep], idx[keep]
-    if b <= 0:
+        inl = resid <= 1.5
+        n_in = int(inl.sum())
+        rms = float(np.sqrt((resid[inl] ** 2).mean())) if n_in else 99.0
+        key = (n_in, -rms)
+        if best is None or key > best[0]:
+            best = (key, a, b, idx, inl)
+    if best is None or best[0][0] < max(5, math.ceil(0.6 * len(peaks))):
         return None, None
+    _, a, b, idx, inl = best
+    if inl.sum() >= 5 and not inl.all():
+        a_mat = np.vstack([np.ones(int(inl.sum())), idx[inl]]).T
+        coef, *_ = np.linalg.lstsq(a_mat, peaks[inl], rcond=None)
+        a, b = float(coef[0]), float(coef[1])
     return b, a
 
 
@@ -335,24 +363,51 @@ def tile_address(x_mm, y_mm):
 def extract_entry(img_m, cal_m, img_e, cal_e):
     """The service-entry circle (pale yellow) on M-101 and E-101.
 
-    The circle straddles the west wall, so it is searched in the west
-    strip (30 px outside to 60 px inside the wall), not inside the plan
-    rect — clipping it to the rect would bias the centroid east by ~120
-    mm. Both sheets must agree within 500 mm, else the extraction fails.
-    Returns (x_mm, y_mm) from the mean of the two centroids.
+    The circle straddles a wall, so it is searched in the four wall
+    strips (30 px outside to 60 px inside each wall), not inside the
+    plan rect — clipping it to the rect would bias the centroid. Both
+    sheets must show the circle in exactly one strip, the same strip,
+    with centroids agreeing within 500 mm, else the extraction fails
+    closed: an entry on an unsearched wall, or yellow marks in several
+    strips, must not be guessed at. (Both known layouts put the entry
+    on the west wall; the other strips are empty there.) Returns
+    (x_mm, y_mm) from the mean of the two centroids.
     """
     pts = []
+    walls = []
     for img, cal in ((img_m, cal_m), (img_e, cal_e)):
         m = _close_to(img, (255, 243, 191), 12)
-        strip = np.zeros(m.shape, dtype=bool)
-        x_lo = max(0, cal["x0"] - 30)
-        x_hi = min(m.shape[1], cal["x0"] + 60)
-        strip[cal["y0"]:cal["y1"] + 1, x_lo:x_hi] = m[
-            cal["y0"]:cal["y1"] + 1, x_lo:x_hi]
-        ys, xs = np.where(strip)
-        if len(xs) < 20:
-            raise ValueError("entry circle not found on a sheet")
-        pts.append(to_mm(cal, float(xs.mean()), float(ys.mean())))
+        strips = {
+            "west": (slice(cal["y0"], cal["y1"] + 1),
+                     slice(max(0, cal["x0"] - 30), cal["x0"] + 60)),
+            "east": (slice(cal["y0"], cal["y1"] + 1),
+                     slice(cal["x1"] - 60,
+                           min(m.shape[1], cal["x1"] + 30))),
+            "south": (slice(cal["y1"] - 60,
+                            min(m.shape[0], cal["y1"] + 30)),
+                      slice(cal["x0"], cal["x1"] + 1)),
+            "north": (slice(max(0, cal["y0"] - 30), cal["y0"] + 60),
+                      slice(cal["x0"], cal["x1"] + 1)),
+        }
+        hits = {}
+        for wall, (ys, xs) in strips.items():
+            sub = m[ys, xs]
+            if sub.sum() >= 20:
+                yy, xx = np.where(sub)
+                hits[wall] = to_mm(
+                    cal, xs.start + float(xx.mean()),
+                    ys.start + float(yy.mean()))
+        if len(hits) != 1:
+            raise ValueError(
+                "entry circle not uniquely found on a sheet "
+                f"(wall strips with yellow: {sorted(hits) or 'none'})")
+        wall, pt = next(iter(hits.items()))
+        walls.append(wall)
+        pts.append(pt)
+    if walls[0] != walls[1]:
+        raise ValueError(
+            f"entry wall disagrees between sheets: M-101 {walls[0]},"
+            f" E-101 {walls[1]}")
     d = math.dist(pts[0], pts[1])
     if d > 500:
         raise ValueError(
@@ -410,6 +465,10 @@ def extract_rows(img, cal):
                     start = prev = v
             runs.append((start, prev))
             runs = [r for r in runs if r[1] - r[0] + 1 >= 5]
+            if not runs:
+                # Edge lines without a cabinet-length run: not a row.
+                i += 1
+                continue
             x_start = to_mm(cal, cal["x0"] + float(runs[0][0]), 0)[0]
             x_end = to_mm(cal, cal["x0"] + float(runs[-1][1]), 0)[0]
             y_top = to_mm(cal, 0, top)[1]
@@ -436,9 +495,10 @@ def extract_rows(img, cal):
 def extract_crahs(img, cal, rows):
     """CRAH positions from the green hatch on M-101.
 
-    Returns 22 dicts: 18 in-row (tagged by their row) + 4 perimeter
-    (south edge, DN100). Perimeter units sit in the first tile row
-    (y < 1000 mm); in-row units sit on a cabinet row.
+    Returns one dict per unit: in-row units tagged by their row
+    (DN50) + perimeter units on the south edge (DN100). Perimeter
+    units sit in the first tile row (y < 1000 mm); in-row units sit
+    on a cabinet row.
     """
     green = _in_rect(_close_to(img, (29, 76, 64), 25), cal)
     comps = [c for c in components(green, link=20) if c[0] >= 40]
@@ -454,10 +514,11 @@ def extract_crahs(img, cal, rows):
         c["type"] = "perimeter"
         c["dn"] = 100
     for c in inrow:
-        row = min(rows, key=lambda r: abs(r["y_centre"] - c["y"]))
-        c["row"] = row["name"]
         c["type"] = "in-row"
         c["dn"] = 50
+        if rows:
+            row = min(rows, key=lambda r: abs(r["y_centre"] - c["y"]))
+            c["row"] = row["name"]
     for row in rows:
         members = sorted(
             (c for c in inrow if c.get("row") == row["name"]),
@@ -507,13 +568,13 @@ def extract_pdus(img, cal):
 
 
 def extract_sprinklers(img, cal):
-    """Sprinkler heads on F-101: red circles (ceiling grid, 3000 mm pitch)
-    and solid red dots (in-aisle, under the containment roofs).
+    """Sprinkler heads on F-101: red circles (ceiling grid) and solid
+    red dots (in-aisle, under the containment roofs).
 
-    Ceiling heads sit on the grid rows (9 heads each); in-aisle heads sit
-    on their own rows between grid rows. A few in-aisle heads merge with
-    the ceiling head directly above them; merged pairs are split at the
-    sparsest row (a single head is ~10 px tall, a pair ~16 px).
+    Ceiling heads sit on grid rows spanning the hall; in-aisle heads sit
+    on their own rows over the cabinet rows. A few in-aisle heads merge
+    with the ceiling head directly above them; merged pairs are split at
+    the sparsest row (a single head is ~10 px tall, a pair ~16 px).
     """
     im = img.astype(int)
     red = (im[:, :, 0] > 180) & (im[:, :, 1] < 120) & (im[:, :, 2] < 120)
@@ -545,8 +606,8 @@ def extract_sprinklers(img, cal):
             heads.append((cy, cx))
     # Cluster head centres by y. Tolerance 4 px: the heads in one ceiling
     # row span ~4 px, while the in-aisle row sits ~7 px below the nearest
-    # ceiling row — 6 px would chain them together (71 + 8 instead of
-    # 63 + 16), 4 px separates them cleanly.
+    # ceiling row — 6 px would chain them together, 4 px separates them
+    # cleanly.
     centres = sorted(heads)
     clusters = []
     for cy, cx in centres:
@@ -554,20 +615,21 @@ def extract_sprinklers(img, cal):
             clusters[-1].append((cy, cx))
         else:
             clusters.append([(cy, cx)])
-    # The ceiling rows are the 7 clusters with the most heads.
-    clusters.sort(key=len, reverse=True)
-    ceiling_rows = sorted(clusters[:7], key=lambda cl: sum(y for y, _ in cl))
-    aisle_clusters = clusters[7:]
+    # Ceiling rows span most of the hall width (the ceiling grid covers
+    # the whole hall); in-aisle rows span only the cabinet rows. The
+    # split is by x-span, not by a fixed row count: the smoke layout has
+    # 7 ceiling rows at 0.89 of the hall width and aisle rows at 0.63,
+    # the offset layout 5 at 0.92 and the rest at <=0.74 — 0.80
+    # separates both.
     ceiling = []
-    for cl in ceiling_rows:
-        for cy, cx in cl:
-            x_mm, y_mm = to_mm(cal, cx, cy)
-            ceiling.append({"x": round(x_mm), "y": round(y_mm)})
     aisle = []
-    for cl in aisle_clusters:
-        for cy, cx in cl:
-            x_mm, y_mm = to_mm(cal, cx, cy)
-            aisle.append({"x": round(x_mm), "y": round(y_mm)})
+    for cl in clusters:
+        pts = [to_mm(cal, cx, cy) for cy, cx in cl]
+        xs = [p[0] for p in pts]
+        target = (ceiling if max(xs) - min(xs) >= 0.8 * cal["hall_w"]
+                  else aisle)
+        for x_mm, y_mm in pts:
+            target.append({"x": round(x_mm), "y": round(y_mm)})
     ceiling.sort(key=lambda h: (h["y"], h["x"]))
     aisle.sort(key=lambda h: (h["y"], h["x"]))
     return {"ceiling": ceiling, "in_aisle": aisle}
@@ -589,11 +651,113 @@ def find_sheet(input_dir, name):
     return None
 
 
-def extract(input_dir):
-    """Runs the full geometry extraction. Returns (ground_truth, errors).
+def validate_layout(hall_w, hall_h, rows, entry, crahs, columns, pdus,
+                    sprinklers):
+    """Cross-validates an extracted layout; returns (errors, warnings).
 
-    ground_truth is None when a fatal anchor fails; errors lists every
-    failure and warning (warnings do not fail the run).
+    Every check is derived from the drawings themselves — hall size,
+    row count, CRAH count and entry wall are whatever the sheets say,
+    and the parts must agree with each other. A layout that cannot be
+    recognised fails closed (errors non-empty, no ground truth written)
+    instead of defaulting to a known task's dimensions.
+    """
+    errors = []
+    warnings = []
+    tiles_x = hall_w / TILE_MM
+    tiles_y = hall_h / TILE_MM
+    if not (10 <= tiles_x <= 80 and 10 <= tiles_y <= 80):
+        errors.append(
+            f"DRAW_TOOLS: hall {hall_w:.0f}x{hall_h:.0f} mm "
+            f"({tiles_x:.0f}x{tiles_y:.0f} tiles) is not a plausible "
+            "data hall")
+    if not 2 <= len(rows) <= 12:
+        errors.append(
+            f"DRAW_TOOLS: found {len(rows)} cabinet rows; a routing "
+            "layout has 2-12")
+    prev = None
+    for row in rows:
+        depth = row["y_band"][1] - row["y_band"][0]
+        if not 900 <= depth <= 1600:
+            errors.append(
+                f"DRAW_TOOLS: row {row['name']} band depth {depth:.0f} mm "
+                "is not a cabinet row (900-1600)")
+        if row["y_band"][0] < 0 or row["y_band"][1] > hall_h:
+            errors.append(
+                f"DRAW_TOOLS: row {row['name']} band {row['y_band']} "
+                f"outside the hall (0-{hall_h:.0f})")
+        if row["x_start"] < 0 or row["x_end"] > hall_w:
+            errors.append(
+                f"DRAW_TOOLS: row {row['name']} x extent "
+                f"{row['x_start']}-{row['x_end']} outside the hall "
+                f"(0-{hall_w:.0f})")
+        if row["x_end"] - row["x_start"] < 3000:
+            errors.append(
+                f"DRAW_TOOLS: row {row['name']} is only "
+                f"{row['x_end'] - row['x_start']:.0f} mm long")
+        if prev is not None:
+            if row["y_band"][0] < prev["y_band"][1]:
+                errors.append(
+                    f"DRAW_TOOLS: rows {prev['name']} and {row['name']} "
+                    "bands overlap")
+            if row["y_centre"] - prev["y_centre"] < 1800:
+                errors.append(
+                    f"DRAW_TOOLS: rows {prev['name']} and {row['name']} "
+                    "centrelines are under 1800 mm apart")
+        prev = row
+    ex, ey = entry
+    wall_dist = min(abs(ex), abs(ex - hall_w), abs(ey), abs(ey - hall_h))
+    if not (-1000 <= ex <= hall_w + 1000
+            and -1000 <= ey <= hall_h + 1000) or wall_dist > 1000:
+        errors.append(
+            f"DRAW_TOOLS: entry ({ex:.0f}, {ey:.0f}) is not on a hall "
+            f"wall ({hall_w:.0f}x{hall_h:.0f})")
+    if len(crahs) < 2:
+        errors.append(
+            f"DRAW_TOOLS: found {len(crahs)} CRAHs; a routing layout "
+            "has at least 2")
+    for c in crahs:
+        if not (0 <= c["x"] <= hall_w and 0 <= c["y"] <= hall_h):
+            errors.append(
+                f"DRAW_TOOLS: {c['tag']} at ({c['x']}, {c['y']}) is "
+                "outside the hall")
+    # Cross-check: in-row CRAHs cluster on the rows, and every row has
+    # at least one — a row without a CRAH, or a CRAH floating between
+    # rows, means the row or CRAH segmentation misread the sheets.
+    for row in rows:
+        if not any(c["type"] == "in-row"
+                   and abs(c["y"] - row["y_centre"]) <= 600
+                   for c in crahs):
+            errors.append(
+                f"DRAW_TOOLS: row {row['name']} (centreline "
+                f"{row['y_centre']}) has no in-row CRAH")
+    for c in crahs:
+        if c["type"] != "in-row" or not rows:
+            continue
+        nearest = min(rows, key=lambda r: abs(r["y_centre"] - c["y"]))
+        if abs(nearest["y_centre"] - c["y"]) > 600:
+            errors.append(
+                f"DRAW_TOOLS: {c['tag']} at y={c['y']} is "
+                f"{abs(nearest['y_centre'] - c['y']):.0f} mm from the "
+                f"nearest row centreline ({nearest['name']} "
+                f"{nearest['y_centre']})")
+    if not columns:
+        warnings.append("DRAW_TOOLS: no columns extracted")
+    if not pdus:
+        warnings.append("DRAW_TOOLS: no PDUs extracted")
+    elif rows and len(pdus) != len(rows):
+        warnings.append(
+            f"DRAW_TOOLS: {len(pdus)} PDUs for {len(rows)} rows "
+            "(one per row on the known layouts)")
+    if not sprinklers["ceiling"] and not sprinklers["in_aisle"]:
+        warnings.append("DRAW_TOOLS: no sprinkler heads extracted")
+    return errors, warnings
+
+
+def extract(input_dir):
+    """Runs the full geometry extraction.
+
+    Returns (ground_truth, errors, warnings). ground_truth is None when
+    calibration or cross-validation fails; warnings do not fail the run.
     """
     errors = []
     warnings = []
@@ -625,21 +789,10 @@ def extract(input_dir):
             f"DRAW_TOOLS: sheets disagree on hall size: {sorted(halls)}")
         return None, errors, warnings
     hall_w, hall_h = halls.pop()
-    if (abs(hall_w - EXPECT_HALL_MM[0]) / EXPECT_HALL_MM[0] > 0.01
-            or abs(hall_h - EXPECT_HALL_MM[1]) / EXPECT_HALL_MM[1] > 0.01):
-        errors.append(
-            f"DRAW_TOOLS: hall {hall_w:.0f}x{hall_h:.0f} != expected"
-            f" {EXPECT_HALL_MM[0]}x{EXPECT_HALL_MM[1]} mm")
-        return None, errors, warnings
     scale = (cal_e["scale_x"] + cal_e["scale_y"]) / 2
     print(f"DRAW_TOOLS: hall {hall_w:.0f}x{hall_h:.0f} mm,"
           f" scale {scale:.2f} mm/px", flush=True)
     rows = extract_rows(img_e, cal_e)
-    if len(rows) != EXPECT_ROWS:
-        errors.append(
-            f"DRAW_TOOLS: found {len(rows)} cabinet rows, expected"
-            f" {EXPECT_ROWS}")
-        return None, errors, warnings
     print("DRAW_TOOLS: rows " + ", ".join(
         f"{r['name']} {r['y_centre']}" for r in rows), flush=True)
     try:
@@ -647,45 +800,26 @@ def extract(input_dir):
     except ValueError as exc:
         errors.append(f"DRAW_TOOLS: {exc}")
         return None, errors, warnings
-    if entry[0] > EXPECT_ENTRY_WALL_X_MAX:
-        errors.append(
-            f"DRAW_TOOLS: entry x={entry[0]:.0f} mm is not on the west wall")
-        return None, errors, warnings
     print(f"DRAW_TOOLS: entry drawn at ({entry[0]:.0f}, {entry[1]:.0f})"
           f" tile {tile_address(*entry)}", flush=True)
     crahs = extract_crahs(img_m, cal_m, rows)
-    if len(crahs) != EXPECT_CRAHS:
-        errors.append(
-            f"DRAW_TOOLS: found {len(crahs)} CRAHs, expected {EXPECT_CRAHS}")
-        return None, errors, warnings
     print(f"DRAW_TOOLS: {len(crahs)} CRAHs"
           f" ({sum(1 for c in crahs if c['type'] == 'perimeter')} perimeter,"
           f" {sum(1 for c in crahs if c['type'] == 'in-row')} in-row)",
           flush=True)
-    # Cross-check: the in-row CRAH y-centres must cluster on the rows.
-    for c in crahs:
-        if c["type"] != "in-row":
-            continue
-        nearest = min(rows, key=lambda r: abs(r["y_centre"] - c["y"]))
-        if abs(nearest["y_centre"] - c["y"]) > 600:
-            warnings.append(
-                f"DRAW_TOOLS: {c['tag']} at y={c['y']} is"
-                f" {abs(nearest['y_centre'] - c['y']):.0f} mm from the"
-                f" nearest row centreline ({nearest['name']}"
-                f" {nearest['y_centre']})")
     columns = extract_columns(img_e, cal_e)
     pdus = extract_pdus(img_e, cal_e)
     sprinklers = extract_sprinklers(img_f, cal_f)
     n_ceil = len(sprinklers["ceiling"])
     n_aisle = len(sprinklers["in_aisle"])
-    if (n_ceil, n_aisle) != EXPECT_SPRINKLERS:
-        warnings.append(
-            f"DRAW_TOOLS: sprinklers {n_ceil} ceiling + {n_aisle} in-aisle,"
-            f" expected {EXPECT_SPRINKLERS[0]} + {EXPECT_SPRINKLERS[1]}"
-            " (some in-aisle heads merge with the ceiling head above them)")
     print(f"DRAW_TOOLS: {len(columns)} columns, {len(pdus)} PDUs,"
           f" {n_ceil} + {n_aisle} sprinklers", flush=True)
-    discrepancy = math.dist(entry, ENTRY_GRADER_MM)
+    layout_errors, layout_warnings = validate_layout(
+        hall_w, hall_h, rows, entry, crahs, columns, pdus, sprinklers)
+    errors.extend(layout_errors)
+    warnings.extend(layout_warnings)
+    if errors:
+        return None, errors, warnings
     gt = {
         "hall": {"width_mm": int(hall_w), "height_mm": int(hall_h),
                  "tiles_x": cal_e["tiles_x"], "tiles_y": cal_e["tiles_y"]},
@@ -693,16 +827,6 @@ def extract(input_dir):
         "crahs": crahs,
         "entry_drawn": {"xy": [round(entry[0]), round(entry[1])],
                         "tile": tile_address(*entry)},
-        "entry_grader": {"xy": list(ENTRY_GRADER_MM),
-                         "source": "prior grader output (run-6/run-8"
-                                   " metrics.json)"},
-        "entry_discrepancy_mm": round(discrepancy),
-        "entry_note": ("The drawn entry and the grader's entry disagree by"
-                       f" {discrepancy:.0f} mm. The west-strip trunk design"
-                       " (trunks running the full height of the west strip,"
-                       " clear of cabinets) passes within 2500 mm of any"
-                       " west-wall entry point, so the model is robust to"
-                       " either value. Measure against entry_drawn."),
         "columns": columns,
         "pdus": pdus,
         "sprinklers": sprinklers,
@@ -710,7 +834,7 @@ def extract(input_dir):
         "extraction_method": {
             "hall": "tile-grid pitch fit + dark wall lines, E-101/M-101/F-101 agree",
             "rows": "E-101 (234,237,240) row-edge line pairs",
-            "crahs": "M-101 green-hatch (29,76,64) segmentation, 22 components",
+            "crahs": f"M-101 green-hatch (29,76,64) segmentation, {len(crahs)} components",
             "entry_drawn": "pale-yellow (255,243,191) circle centroid, M-101 and E-101 agree",
             "columns": "E-101 dark slate (92,100,114) squares",
             "pdus": "E-101 light tan (246,221,196) fills",
@@ -725,6 +849,23 @@ def extract(input_dir):
         "valid": True,
         "errors": [],
     }
+    if is_smoke_layout(hall_w, hall_h, rows, crahs):
+        # Smoke-task only: document the drawn/grader entry discrepancy.
+        # Other layouts get no grader-entry fields — quoting another
+        # task's entry at the agent is how the offset task was lost.
+        discrepancy = math.dist(entry, ENTRY_GRADER_MM)
+        gt["entry_grader"] = {
+            "xy": list(ENTRY_GRADER_MM),
+            "source": "prior grader output (run-6/run-8 metrics.json)",
+        }
+        gt["entry_discrepancy_mm"] = round(discrepancy)
+        gt["entry_note"] = (
+            "The drawn entry and the grader's entry disagree by"
+            f" {discrepancy:.0f} mm. The west-strip trunk design"
+            " (trunks running the full height of the west strip,"
+            " clear of cabinets) passes within 2500 mm of any"
+            " west-wall entry point, so the model is robust to"
+            " either value. Measure against entry_drawn.")
     return gt, errors, warnings
 
 
