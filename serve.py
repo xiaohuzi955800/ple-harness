@@ -79,19 +79,33 @@ MIN_PLAN_SEC = 1800  # plan only when the task allows at least this long
 MIN_VERIFY_SEC = 900  # verify only when at least this long is left
 MAX_FIX_ROUNDS = 2
 RETRY_WAITS = (5, 15, 30, 60, 120)
-# 429 (quota) retries are capped at 3 per call (5/15/30 s = 50 s): every
-# 429 on run 12 recovered within 3 waits, and the 60/120 s tails only
-# burned wall clock (run 10: 530 s of backoff = 81% of the run; run 11:
-# 230 s = 95%). 503 (server overload) keeps the full RETRY_WAITS — it is
-# not quota and usually clears on its own.
-RETRY_WAITS_429 = (5, 15, 30)
-# A global 429 budget per agent: 10 consecutive 429s means the quota is
+# 429 (quota) retries are capped at 3 per call, but the waits are long
+# (30/60/120 s = 210 s): on 2026-12-14 two task-3 runs died in the
+# exploration phase because the old 5/15/30 s ladder (sized for run 12's
+# flickering limit, where every 429 cleared within 50 s) is shorter than
+# a free-tier per-minute token window — retrying inside the same window
+# with a tens-of-K context just 429s again until the budget is gone.
+# 503 (server overload) keeps the full RETRY_WAITS — it is not quota and
+# usually clears on its own.
+RETRY_WAITS_429 = (30, 60, 120)
+# A global 429 budget per agent: 20 consecutive 429s means the quota is
 # gone for this phase, not flickering — stop retrying and let the
 # deterministic path (gates, fallback) carry the run instead of burning
 # the whole phase on backoff. Only a successful call resets it (a 503
 # in between does not prove the quota is back). Do NOT switch models
-# mid-task to dodge the quota.
-MAX_CONSECUTIVE_429 = 10
+# mid-task to dodge the quota. Worst-case backoff wall clock: reaching
+# 20 consecutive 429s takes five complete() calls each burning the full
+# 30+60+120 s ladder = 1050 s (17.5 min), far inside the 360-minute job
+# timeout, and complete() still refuses a wait that crosses the phase
+# deadline.
+MAX_CONSECUTIVE_429 = 20
+# Client-side pacing: minimum seconds between model call starts. Calls
+# used to fire back to back, so a phase could burn ~1M prompt tokens in
+# ~6 minutes (2026-12-14 task-3 retry) and trip the free-tier per-minute
+# token cap before writing anything. 12 s spacing caps the burst at
+# 5 calls/min; a normal tool-using step (call + tool run) already takes
+# longer than that, so steady-state work is not slowed.
+MIN_CALL_INTERVAL_SEC = 12
 # Planner budget cap: on run 10 the planner burned the whole run hand-writing
 # PNG decoders (26 steps, zero dimensions, the worker never started). A
 # planner that cannot plan in 10 tool calls or 600 seconds is stuck, not
@@ -1499,6 +1513,11 @@ class Agent:
     # Consecutive 429s this agent has hit (reset by a successful call):
     # the quota-exhaustion budget for complete().
     self._consec_429 = 0
+    # Client-side pacing state for _pace_call(): the monotonic time the
+    # last model call started, and the minimum gap between call starts
+    # (an instance attribute so tests can set it to 0).
+    self.min_call_interval = MIN_CALL_INTERVAL_SEC
+    self._last_call_at: float | None = None
 
   def time_left(self) -> float | None:
     """Remaining seconds for this phase: the task's or the phase's, sooner."""
@@ -1895,8 +1914,8 @@ class Agent:
           raise
         failure = exc
         if exc.status_code == 429:
-          # Quota, not overload: 3 retries per call (5/15/30 s), then
-          # give up, and a global budget of 10 consecutive 429s per
+          # Quota, not overload: 3 retries per call (30/60/120 s), then
+          # give up, and a global budget of 20 consecutive 429s per
           # agent — past that the quota is gone for this phase.
           self._consec_429 += 1
           if self._consec_429 > MAX_CONSECUTIVE_429:
@@ -2124,6 +2143,20 @@ class Agent:
         // 4
     )
 
+  async def _pace_call(self) -> None:
+    """Waits until the next model call may start (client-side pacing).
+
+    Enforces min_call_interval seconds between call starts so a burst
+    of back-to-back calls cannot trip the free-tier per-minute token
+    cap. The first call never waits; retry backoffs (30 s and up)
+    already exceed the interval, so pacing only spaces fresh calls.
+    """
+    if self._last_call_at is not None and self.min_call_interval > 0:
+      wait = self.min_call_interval - (time.monotonic() - self._last_call_at)
+      if wait > 0:
+        await asyncio.sleep(wait)
+    self._last_call_at = time.monotonic()
+
   async def stream(
       self,
       messages: list[dict[str, Any]],
@@ -2149,6 +2182,7 @@ class Agent:
       CutOff: If the stream times out at `left - reserve`.
       asyncio.CancelledError: If the task is cancelled during streaming.
     """
+    await self._pace_call()
     left = self.time_left()
     self.max_output = self.output_limit()
     reply = Reply()

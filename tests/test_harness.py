@@ -2908,7 +2908,7 @@ async def test_retry_429_capped():
       agent, [status_error(429)] * 10)
   check("429 raises after the cap", exc is not None and exc.status_code == 429)
   check("429 attempts: 1 + 3 retries", len(calls) == 4, calls)
-  check("429 waits are 5/15/30", waits == [5, 15, 30], waits)
+  check("429 waits are 30/60/120", waits == [30, 60, 120], waits)
 
   # 503 (server overload, not quota) keeps the full retry schedule.
   agent2 = serve.Agent(session, role="worker")
@@ -2920,10 +2920,10 @@ async def test_retry_429_capped():
   check("503 waits are the full schedule",
         waits == [5, 15, 30, 60, 120], waits)
 
-  # The global budget: 10 consecutive 429s already seen means the quota
+  # The global budget: 20 consecutive 429s already seen means the quota
   # is gone for this phase — the next 429 is not retried at all.
   agent3 = serve.Agent(session, role="worker")
-  agent3._consec_429 = 10
+  agent3._consec_429 = 20
   calls, waits, exc = await run_with_errors(
       agent3, [status_error(429)] * 10)
   check("budget exhausted: no retry",
@@ -2933,13 +2933,47 @@ async def test_retry_429_capped():
 
   # A successful call resets the budget.
   agent4 = serve.Agent(session, role="worker")
-  agent4._consec_429 = 9
+  agent4._consec_429 = 19
   agent4.record = lambda reply: asyncio.sleep(0)  # no-op record
   agent4.stream = lambda *a, **k: asyncio.sleep(
       0, result=SimpleNamespace(finish="stop"))
   reply = await agent4.complete()
   check("success returns the reply", reply.finish == "stop")
   check("success resets the 429 budget", agent4._consec_429 == 0)
+
+
+async def test_call_pacing():
+  print("client-side pacing: min interval between model call starts")
+  import time
+  from unittest import mock
+
+  session = FakeSession(21600)
+  agent = serve.Agent(session, role="worker")
+  check("default interval is MIN_CALL_INTERVAL_SEC",
+        agent.min_call_interval == serve.MIN_CALL_INTERVAL_SEC == 12)
+  sleeps = []
+
+  async def fake_sleep(seconds):
+    sleeps.append(seconds)
+
+  with mock.patch("asyncio.sleep", new=fake_sleep):
+    # First call never waits, but stamps the start time.
+    await agent._pace_call()
+    check("first call does not wait", sleeps == [], sleeps)
+    check("first call stamps start", agent._last_call_at is not None)
+    # An immediate second call waits out (almost) the whole interval.
+    await agent._pace_call()
+    check("burst call waits ~12 s",
+          len(sleeps) == 1 and 11 < sleeps[0] <= 12, sleeps)
+    # A call long after the last one does not wait.
+    sleeps.clear()
+    agent._last_call_at = time.monotonic() - 60
+    await agent._pace_call()
+    check("spaced call does not wait", sleeps == [], sleeps)
+    # Interval 0 disables pacing (tests / opt-out).
+    agent.min_call_interval = 0
+    await agent._pace_call()
+    check("interval 0 disables pacing", sleeps == [], sleeps)
 
 
 def test_routing_fix_guidance():
@@ -6146,6 +6180,7 @@ async def main():
   test_sep_gate_riser()
   test_conn_gate_entry_aabb()
   await test_retry_429_capped()
+  await test_call_pacing()
   test_defects_run17_calibration()
   await test_best_model_survives_inconclusive_round()
   await test_fix_round_resume_retries_unchanged()
